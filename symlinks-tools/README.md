@@ -47,12 +47,12 @@ ________________________________________________________________________________
    ./auditar_symlinks_rotos.sh -d <directorio_objetivo> -f <ruta_destino_log> -h [help]
 
    Curiosidad Técnica:
-   - 'find type l ! -exec test -e {} \;' para detectar symlinks rotos y guardarlos en un mapfile -t enlaces_rotos
+   - 'find -type l ! -exec test -e {} +' para detectar symlinks rotos y guardarlos en un mapfile -t enlaces_rotos
    - 'readlink -f "$enlace"' para obtener el destino del enlace aunque el destino no exista
    Esto demuestra que un symlink siempre conserva la ruta destino como texto,
    independientemente de si el archivo real sigue presente.
    - Descriptor de archivo >&3
-   - Eliminación con la tubería printf "%s\n" "${enlaces_rotos[@]}" | xargs rm -fv >&3
+   - Eliminación con la tubería printf "%s\n" "${enlaces_rotos[@]}" | tr "\n" "\0" | xargs -0 rm -fv >&3
 
 _________________________________________________________________________________________________
 

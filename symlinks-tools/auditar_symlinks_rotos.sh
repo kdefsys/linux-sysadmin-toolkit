@@ -10,76 +10,97 @@
 ##=================================================================
 
 function help {
-	echo " GUIA"
+	echo " Este script se debe de ejecutar asi: $0 -d <directorio_objetivo> -f <ruta_destino_log> [-h]"
+	echo "DESCRIPCION: Audita un directorio para detectar enlaces simbolicos rotos (aquellos cuyo objetivo ya no existe o fue movido)"
+	echo "registra los hallazgos y las acciones realizadas en un archivo de registro (.log) con marca de tiempo, y ofrece la opcion"
+	echo "de eliminarlos de forma interactiva"
+	echo -e "\n"
 	echo "  -d : directorio base a examinar"
 	echo "  -f : ruta de destino del archivo .log"
 	echo "  -h : esta ayuda"
 }
 
-##=================================================================================
-##			MENU DE GETOPTS
-##=================================================================================
-
-OPERACION="NO"
-RUTA_DESTINO="$(pwd)"
+DIRECTORIO="$(pwd)"
+RUTA="$(pwd)"
 
 while getopts :d:f:h opt; do
 	case "$opt" in
 		d)
-		 DIRECTORIO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
-			DIRECTORIO="$(pwd)"
-		 fi
-		 OPERACION="SI"
-		 ;;
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
+			echo "El directorio ingresado no existe. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
 		f)
-		 RUTA_DESTINO="$OPTARG"
-		 if [[ ! -d "$RUTA_DESTINO" ]]; then
-			RUTA_DESTINO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-		 fi
-		 ;;
+		  RUTA="$OPTARG"
+		  if [[ ! -d "$RUTA" ]]; then
+			echo "La ruta ingresada para los logs no existe. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opción de argumento inválida"
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-if [[ "$OPERACION" == "SI" ]]; then
-	FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
-	REPORTE="${RUTA_DESTINO}/enlaces_rotos_${FECHA}.log"
-	exec 3>>"$REPORTE"
-	echo -e "============================ REPORTE DE ENLACES ROTOS EN EL DIRECTORIO $DIRECTORIO ==================================" >&3
-	mapfile -t enlaces_rotos < <(find "$DIRECTORIO" -type l ! -exec test -e {} \; -print)
-	CANTIDAD_ENLACES_ROTOS="${#enlaces_rotos[@]}"
-	if [[ "$CANTIDAD_ENLACES_ROTOS" -eq 0 || -z "${enlaces_rotos[0]}" ]]; then
-		echo "No se encontraron enlaces rotos en el directorio: $DIRECTORIO" >&3
-	else
-		echo "Si se encontraron enlaces rotos en el directorio: $DIRECTORIO" >&1
-		echo "Lista de los enlaces rotos encontrados en $DIRECTORIO" >&3
-		for enlace in "${enlaces_rotos[@]}"; do
-			echo "ENLACE: $enlace	RUTA: $(readlink -f "$enlace")" >&3
-		done
-		read -p "Desea eliminarlos (s/n): " op
-		if [[ "$op" == "s" || "$op" == "S" ]]; then
-			echo "Procedemos a eliminar los enlaces rotos del directorio $DIRECTORIO"
-			echo -e "Se activo el proceso de eliminarlos\nLista de eliminacion" >&3
-			printf "%s\n" "${enlaces_rotos[@]}" | xargs rm -fv >&3
-			echo "Proceso de eliminacion terminado..."
-		else
-			echo "Se cancelo la operacion de eliminar a los enlaces rotos del directorio $DIRECTORIO"
-		fi
-	fi
-	echo "EL REPORTE FINAL FUE: "
-	cat "$REPORTE"
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+REPORTE="${RUTA}/enlaces_rotos_${FECHA}.log"
+>"$REPORTE"
+exec 3>>"$REPORTE"
+
+echo "================================ AUDITORIA DE ENLACES ROTOS =============================" >&3
+echo "SCRIPT: auditar_symlinks_rotos.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: $USER" >&3
+echo "DIRECTORIO OBJETIVO: $DIRECTORIO" >&3
+echo "FECHA: $FECHA" >&3
+echo "=========================================================================================" >&3
+
+mapfile -t enlaces_rotos < <(find "$DIRECTORIO" -type l ! -exec test -e {} \; -print)
+CANTIDAD="${#enlaces_rotos[@]}"
+
+if (( CANTIDAD == 0 )); then
+	echo "No se encontraron enlaces rotos" >&3
 	exec 3>&-
+	exit 0
 else
-	echo "No se puede realizar ninguna operación porque no introdujo el directorio a examinar"
-	help
-	exit 1
+	echo "Si se encontraron enlaces rotos en ese directorio" >&3
+
+	for enlace in "${enlaces_rotos[@]}"; do
+		echo "ENLACE: $enlace | RUTA: $(readlink -f "$enlace")" >&3
+	done
+
+	echo "Enlaces rotos encontrados: "
+	printf "%s\n" "${enlaces_rotos[@]}"
+
+	read -n1 -p "Desea eliminarlos a todos? (Y|n): " op
+	echo ""
+	echo "=======================================================================================" >&3
+
+	case "$op" in
+		y|Y)
+		  if printf "%s\n" "${enlaces_rotos[@]}" | tr "\n" "\0" | xargs -0 rm -vf 2>/dev/null; then
+			echo "Se eliminaron correctamente los enlaces simbolicos rotos"
+			echo "Los enlaces simbolicos rotos encontrados fueron eliminados" >&3
+		  else
+			echo "No se pudieron eliminar correctamente los enlaces rotos" | tee -a "$REPORTE"
+			exec 3>&-
+			exit 1
+		  fi
+		  ;;
+		*)
+		  echo "No se eliminaron los enlaces rotos" | tee -a "$REPORTE"
+		  ;;
+	esac
 fi
+
+exec 3>&-
+echo "El script finalizo con exito. Puede ver el reporte en $REPORTE"

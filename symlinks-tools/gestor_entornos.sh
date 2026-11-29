@@ -9,87 +9,105 @@
 
 function help {
 	echo "Se debe de ejecutar asi: ./gestor_entornos.sh -s <directorio_fuente> -t <enlace simbolico objetivo> -e <entorno_objetvio> -h [help]"
+	echo "DESCRIPCION: Administra la conmutacion segura de un symlink maestro hacia distintos entornos almacenados dentro de un"
+	echo "directorio fuente. Valida los parámetros recibidos, comprueba la existencia del entorno seleccionado, crea"
+	echo "o actualiza el enlace simbolico segun corresponda sin sobrescribir archivos o carpetas reales, y registra el resultado"
+	echo "en un archivo de reporte."
 	echo "   -s: Directorio fuente"
 	echo "   -t: Enlace simbolico objetivo"
 	echo "   -e: Entorno objetivo"
 	echo "   -h: Imprime esta guia "
 }
 
-### =======================================================
-###			MENU DE GETOPTS
-### =======================================================
-
-DIRECTORIO_HAY="NO"
-ENLACE_HAY="NO"
-ENTORNO_HAY="NO"
+DIRECTORIO="$(pwd)"
+ENLACE_OBJETIVO=""
+RUTA=""
+ENTORNO=""
 
 while getopts :s:t:e:h opt; do
 	case "$opt" in
 		s)
-		 DIRECTORIO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
-		 	echo "ERROR: El directorio fuente '$DIRECTORIO' no existe."
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
+			echo "El directorio ingresado no existe. Saliendo del script." >&2
 			exit 1
-		 fi
-		 DIRECTORIO_HAY="SI"
-		 ;;
+		  fi
+		  ;;
 		t)
-		 ENLACE="$OPTARG"
-		 ENLACE_HAY="SI"
-		 ;;
+		  ENLACE_OBJETIVO="$OPTARG"
+		  ;;
 		e)
-		 ENTORNO="$OPTARG"
-		 ENTORNO_HAY="SI"
-		 ;;
+		  RUTA="$OPTARG"
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion Invalida, no existe este argumento"
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-if [[ "$DIRECTORIO_HAY" == "SI" && "$ENLACE_HAY" == "SI" && "$ENTORNO_HAY" == "SI" ]]; then
-	RUTA_DESTINO="${DIRECTORIO}/$ENTORNO"
-	if [[ ! -e "$RUTA_DESTINO" ]]; then
-		echo "Error: El entorno '$ENTORNO' no existe dentro de '$DIRECTORIO'."
-		exit 1
-	fi
-	REPORTE="reporte_gestor_entorno.log"
-	exec 3>>"$REPORTE"
-	echo "=======================================REPORTE DE CREACION Y MODIFICACION DE ENLACES==============================" >&3
-	echo "Autor: $USER" >&3
-	echo "FECHA: $(date '+%Y-%m-%d %H-%M-%S')" >&3
-	echo "Enlace: $ENLACE 	-	RUTA: $RUTA_DESTINO" >&3
 
-	if [[ -L "$ENLACE" ]]; then
-		echo "La ruta: $ENLACE es un enlace simbolico" >&3 
-		echo "Procedemos a cambiar su destino para que apunte al entorno" >&3
-		if ln -sf "${RUTA_DESTINO}" "$ENLACE" 2>/dev/null; then
-			echo "El cambio fue realizado con exito" >&3
-			echo "Ahora el enlace: $ENLACE apunta a la ruta $RUTA_DESTINO" >&3
-		else
-			echo "El cambio del enlace: $ENLACE a la ruta $RUTA_DESTINO no se pudo realizar correctamente" >&3
-		fi
-	elif [[ -f "$ENLACE" || -d "$ENLACE" ]]; then
-		echo "El ruta: $ENLACE no es un enlace simbolico" >&3
-	else
-		echo "La ruta $ENLACE no existe" >&3
-		echo "Hay que convertirlo en enlace simbolico" >&3
-		if ln -s "$RUTA_DESTINO" "$ENLACE" 2>/dev/null; then
-			echo "Se creó correctamente el enlace" >&3
-			echo "$ENLACE apunta a la ruta $RUTA_DESTINO" >&3
-		else
-			echo "No se pudo crear correctamente el enlace $ENLACE" >&3
-		fi
-	fi
-	exec 3>&-
-else
-	echo "No estan presentes los 3 argumentos obligatorios"
-	help
+if [[ -z "$ENLACE_OBJETIVO" || -z "$RUTA" ]]; then
+	echo "Valores insuficientes para el arranque del script" >&2
 	exit 1
 fi
+
+ENTORNO="${DIRECTORIO}/${RUTA}"
+if [[ ! -e "$ENTORNO" ]]; then
+	echo "El entorno no existe. Saliendo del script" >&2
+	exit 1
+fi
+
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+REPORTE="reporte_gestor_entorno.log"
+>"$REPORTE"
+exec 3>>"$REPORTE"
+
+function salida {
+	exec 3>&- 2>/dev/null || true
+	echo "Se activo la salida de emergencia" >&2
+	exit 1
+}
+
+trap salida SIGTERM SIGINT
+
+echo "=========================================== GESTOR DE ENTORNOS =====================================" >&3
+echo "SCRIPT: gestor_entornos.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: $USER" >&3
+echo "FECHA: $FECHA" >&3
+echo "ENTORNO: $ENTORNO" >&3
+echo "ENLACE SIMBOLICO: $ENLACE_OBJETIVO" >&3
+echo "====================================================================================================" >&3
+
+if [[ -L "$ENLACE_OBJETIVO" ]]; then
+	echo "La ruta $ENLACE_OBJETIVO es un enlace simbolico" >&3
+	ruta_enlace="$(readlink -f "$ENLACE_OBJETIVO")"
+	if [[ "$ruta_enlace" == "$ENTORNO" ]]; then
+		echo "Ademas, ya apunta al entorno: $ENTORNO" >&3
+	else
+		echo "No apunta, al entorno. Vamos a hacer que apunte" >&3
+		if ln -sf "$ENTORNO" "$ENLACE_OBJETIVO" 2>/dev/null; then
+			echo "[OK] Ahora nuestro enlace ya apunta al entorno" >&3
+		else
+			echo "[ERROR] No se pudo redireccionar nuestro enlace, su ruta sigue siendo $ruta_enlace" >&3
+		fi
+	fi
+elif [[ -f "$ENLACE_OBJETIVO" || -d "$ENLACE_OBJETIVO" ]]; then
+	echo "El objetivo $ENLACE_OBJETIVO no es un enlace simbolico. No hacemos ningun cambio" >&3
+elif [[ ! -e "$ENLACE_OBJETIVO" ]]; then
+	echo "El objetivo $ENLACE_OBJETIVO no existe. Procedemos a crearlo." >&3
+	if ln -s "$ENTORNO" "$ENLACE_OBJETIVO" 2>/dev/null; then
+		echo "[OK] El enlace fue creado y apunta al entorno" >&3
+	else
+		echo "[ERROR] El enlace no pudo ser creado correctamente" >&3
+	fi
+fi
+
+exec 3>&-
+echo "El script finalizo con exito. Ver el reporte en $REPORTE"

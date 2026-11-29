@@ -90,15 +90,13 @@ ________________________________________________________________________________
 
    Curiosidad Técnica:
    El script implementa varias técnicas de "Bash Moderno" que lo hacen destacar:
-   - Paso por Referencia (local -n arreglo_enlaces=$1): Utiliza namerefs para trabajar directamente con el array definido 
-   fuera de la función. Esto evita la "explosión de argumentos" y permite que la función sea mucho más eficiente y
-   limpia al manipular estructuras de datos complejas.
    - Expansión Forense (${destino_enlace##*/}): En lugar de llamar al comando externo basename (lo cual crea un 
    proceso nuevo y consume recursos), utiliza la expansión de parámetros interna de Bash para obtener el nombre del 
    archivo instantáneamente.
+   - Uso de $(basename "${RUTA}"): Para sacar el nombre del archivo sin la ruta completa.
    - Reparación Atómica con ln -sf: El uso de la bandera -f (force) es clave; permite sobrescribir el enlace simbólico 
    roto en una sola operación sin tener que ejecutar un rm previo, asegurando que el nombre del enlace se mantenga intacto.
-
+   - Uso de tee -a: Para imprimir tanto en un archivo como en la stdout
 __________________________________________________________________________________________________________________________
 
 ## **verificar_y_reconstruir_symlinks.sh**

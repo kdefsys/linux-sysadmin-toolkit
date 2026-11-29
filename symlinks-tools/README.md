@@ -166,6 +166,7 @@ ________________________________________________________________________________
    - Redirección de Auditoría (exec 3>>): Utiliza un descriptor de archivo personalizado para manejar el archivo de reporte. Esto permite separar los mensajes informativos de la 
    terminal de los registros permanentes de auditoría, manteniendo un flujo de salida limpio y eficiente.
    - El uso de ln -s y ln -sf.
+   - EL uso de trap salida SIGTERM SIGINT
 ______________________________________________________________________________________________________________________________________________________________
 
 ## **optimizador_almacenamiento_dedup.sh**

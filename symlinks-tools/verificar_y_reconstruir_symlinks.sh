@@ -9,72 +9,99 @@
 ### Uso: ./verificar_y_reconstruir_symlinks.sh -f <archivo> -h [help]
 
 function help {
-	echo "Debe ejecutar el script asi: ./verificar_y_reconstruir_symlinks.sh -f <ruta_archivo> [-h]"
-	echo "     -f: Ruta del archivo de configuracion objtivo"
+	echo "Debe ejecutar el script asi: $0 -f <ruta_archivo> [-h]"
+	echo "DESCRIPCION: Lee un archivo de configuracion con pares enlace:destino_esperado y verifica el estado de cada enlace"
+	echo "indicado. Cuando un enlace exista pero apunte a un destino distinto al esperado (por ejemplo, tras una actualizacion"
+	echo "o rollback fallido), el script reorientarlo hacia la ruta deseada, dejando constancia de lo ocurrido en un archivo de"
+	echo "registro y mostrando el resultado final"
+	echo -e "\n"
+	echo "     -f <archivo>: Ruta del archivo de configuracion objtivo"
 	echo "     -h: Imprime esta guia"
 }
 
-##========================================================================================
-##				MENU GETOPTS
-##========================================================================================
-
-OPERACION="NO"
+FILE=""
 
 while getopts :f:h opt; do
 	case "$opt" in
 		f)
-		 RUTA_ARCHIVO="$OPTARG"
-		 if [[ ! -f "$RUTA_ARCHIVO" ]]; then
-			echo "El archivo ingresado no existe"
-			echo "Saliendo del script..."
+		  FILE="$OPTARG"
+		  if [[ ! -f "$FILE" ]]; then
+			echo "El archivo ingresado no existe. Saliendo del script" >&2
 			exit 1
-		 else
-		 	OPERACION="SI"
-		 fi
-		 ;;
+		  fi
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Ingreso una opcion invalida. Saliendo del script..."
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-if [[ "$OPERACION" == "SI" ]]; then
-
-	DIRECTORIO_ARCHIVO="$(dirname "$RUTA_ARCHIVO")"
-	REPORTE="${DIRECTORIO_ARCHIVO}/cambios_enlace.log"
-	exec 3>>"$REPORTE"
-
-	echo -e "Realizamos la operacion de reconstruccion de enlaces del archivo: ${RUTA_ARCHIVO}\n\n" >&3
-	while IFS=":" read -r enlace ruta || [[ -n "$enlace" ]]; do
-		if [[ -L "$enlace" ]]; then
-			ruta_destino="$(readlink "$enlace")"
-			if [[ "$ruta_destino" == "$ruta" ]]; then
-				echo -e "\nEl enlace: $enlace ya apuntaba a esa direccion, no es necesario redireccionar\n" >&3
-			else
-				echo "El enlace: $enlace apunta a otra direccion, vamos a reconstruir"
-				if ln -sf "$ruta" "$enlace" 2>/dev/null; then
-					echo -e "\nEl enlace $enlace se reconstruyo correctamente, ahora apunta a $(readlink "$enlace")\n" >&3
-				else
-					echo -e "\nEl enlace $enlace no se pudo reconstruir correctamente\n" >&3
-				fi
-			fi
-		else
-			echo "El enlace $enlace no existe, pasamos al siguiente registro"
-		fi
-	done < <(cat "$RUTA_ARCHIVO")
-
-	echo "================================VEAMOS EL RESULTADO DEL REPORTE: $REPORTE============================================"
-	exec 3>&-
-	cat "$REPORTE"
-else
-	echo "El script no se puede ejecutar, porque no ingreso el archivo de configuracion objetivo"
-	help
+if [[ -z "$FILE" ]]; then
+	echo "No se especifico ningun archivo de configuracion. Saliendo del script" >&2
 	exit 1
 fi
 
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+DIRECTORIO="$(dirname "$FILE")"
+REPORTE="${DIRECTORIO}/cambios_enlace.log"
+>"$REPORTE"
+exec 3>>"$REPORTE"
+
+function salida {
+	exec 3>&- 2>/dev/null || true
+	echo "Se activo la salida forzada" >&2
+	exit 1
+}
+
+trap salida SIGTERM SIGINT
+
+echo "============================================= VERIFICACION Y RECONSTRUCCION DE SYMLINKS ===================================" >&3
+echo "SCRIPT: verificar_y_reconstruir_symlinks.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: $USER" >&3
+echo "FECHA: $FECHA" >&3
+echo "RUTA DE ARCHIVO DE CONFIGURACION: $FILE" >&3
+echo "===========================================================================================================================" >&3
+
+while IFS=":" read -r enlace ruta || [[ -n "$enlace" ]]; do
+	enlace="${enlace#"${enlace%%[![:space:]]*}"}"
+	enlace="${enlace%"${enlace##*[![:space:]]}"}"
+
+	ruta="${ruta#"${ruta%%[![:space:]]*}"}"
+	ruta="${ruta%"${ruta##*[![:space:]]}"}"
+
+	if [ -z "$enlace" ] || [ -z "$ruta" ]; then continue; fi
+
+	echo "----------------------------------------------------------------------------" | tee -a "$REPORTE"
+	echo "ANALISIS ENLACE: $enlace" | tee -a "$REPORTE"
+	echo -e "\n" | tee -a "$REPORTE"
+
+	if [[ ! -L "$enlace" ]]; then
+		echo "La ruta no es un enlace. Pasamos al otro registro." | tee -a "$REPORTE"
+		echo "------------------------------------------------------------------" | tee -a "$REPORTE"
+		continue
+	fi
+
+	ruta_actual="$(readlink -f "$enlace")"
+
+	if [[ "$ruta_actual" == "$ruta" ]]; then
+		echo "La ruta actual coincide con la ruta esperada. No es necesario redireccionar" | tee -a "$REPORTE"
+	else
+		echo "La ruta actual no coincide con la ruta esperada. Vamos a redireccionar" | tee -a "$REPORTE"
+		if ln -sf "$ruta" "$enlace" 2>/dev/null; then
+			echo "La redireccion funciono, ahora $enlace apunta a $(readlink -f "$enlace")" | tee -a "$REPORTE"
+		else
+			echo "La redireccion no funciono" | tee -a "$REPORTE"
+		fi
+	fi
+	echo "-------------------------------------------------------------------------------------" | tee -a "$REPORTE"
+done < <(cat "$FILE")
+
+exec 3>&-
+echo "El script finalizo correctamente. Puede ver el reporte en $REPORTE"

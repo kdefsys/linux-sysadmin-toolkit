@@ -8,103 +8,117 @@
 ### Uso: ./revinculacion_inteligente.sh -d <directorio_objetivo> -f <ruta_destino> -h [help]
 
 function help {
-	echo "El script debe ejecutarse asi: ./revinculacion_inteligente.sh -d <directorio_objetivo> -f <ruta_destino> -h"
+	echo "El script debe ejecutarse asi: $0 -d <directorio_objetivo> -f <ruta_destino> -h"
+	echo "DESCRIPCION: Actua como una herramienta interactiva de auditoria y autorrecuperacion para enlaces simbolicos rotos dentro"
+	echo "de un directorio objetivo. Cuando un enlace simbolico apunte a un destino inexistente por traslados o reorganizaciones, el"
+	echo "script debe permitir al usuario intentar localizar automaticamente un archivo con el mismo nombre en el sistema para"
+	echo "reorientar el enlace, eliminarlo o dejarlo intacto, registrando las acciones y hallazgos en un archivo de log con marca"
+	echo "de tiempo"
 	echo "   -d: El directorio objetivo donde vamos a buscar los enlaces simbólicos rotos"
 	echo "   -f: La ruta destino donde vamos a guardar nuestro log de auditoria"
 	echo "   -h: Imprime esta ayuda"
 }
 
-###=========================================================
-###		MENU DE GETOPTS
-###=========================================================
-
-OPERACION="NO"
-RUTA_DESTINO="$(pwd)"
+DIRECTORIO="$(pwd)"
+RUTA="$(pwd)"
 
 while getopts :d:f:h opt; do
 	case "$opt" in
 		d)
-		 DIRECTORIO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
-			DIRECTORIO="$(pwd)"
-		 fi
-		 OPERACION="SI"
-		 ;;
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
+			echo "El directorio no existe. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
 		f)
-		 RUTA_DESTINO="$OPTARG"
-		 if [[ ! -d "$RUTA_DESTINO" ]]; then
-			RUTA_DESTINO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-		 fi
-		 ;;
+		  RUTA="$OPTARG"
+		  if [[ ! -d "$RUTA" ]]; then
+			echo "La ruta ingresada no existe. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion invalida en los argumentos"
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-function menu {
-	local -n arreglo_enlaces=$1
+mapfile -t enlaces_rotos < <(find "$DIRECTORIO" -type l ! -exec test -e {} \; -print)
+CANTIDAD="${#enlaces_rotos[@]}"
+if (( CANTIDAD == 0 )); then
+	echo "No hay enlaces rotos en el directorio"
+	exit 0
+fi
 
-	for enlace in "${arreglo_enlaces[@]}"; do
-		read -p "Enlace: $enlace . Que desea hacer? REPARAR (R), ELIMINAR (E) o IGNORAR (I): " op
-		case "$op" in
-			R|r)
-			 local destino_enlace="$(readlink "$enlace")"
-			 local nombre_archivo="${destino_enlace##*/}"
-			 destino_nuevo="$(find / -name "$nombre_archivo" 2>/dev/null | head -n 1)"
-			 if [[ -z "$destino_nuevo" ]]; then
-			 	echo "No se encontro coincidencias con el archivo anterior, no es posible redireccionar el enlace"
-				continue
-			 fi
-			 if ln -sf "${destino_nuevo}" "$enlace" 2>/dev/null; then
-			 	echo "El enlace $enlace fue reparado y ahora apunta a esta nueva direccion $destino_nuevo" >&3
-			 else
-				echo "El enlace $enlace no pudo ser reparado correctamente"
-			 fi
-			 ;;
-			E|e)
-			 echo "Procedemos a eliminar el enlace roto"
-			 if rm -f "$enlace" 2>/dev/null; then
-			 	echo "El enlace $enlace fue eliminado correctamente del sistema" >&3
-			 else
-				echo "El enlace $enlace no pudo ser eliminado correctamente"
-			 fi
-			 ;;
-			I|i)
-			 echo "Ignoramos el enlace $enlace"
-			 echo "El enlace: $enlace fue ignorado" >&3
-			 ;;
-			*)
-			 echo "Opción inválida, no se puede procesar ninguna operacion"
-			 ;;
-		esac
-	done
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+REPORTE="${RUTA}/auditoria_enlaces_${FECHA}.log"
+>"$REPORTE"
+exec 3>>"$REPORTE"
+
+function salida {
+	exec 3>&-
+	echo "Salida brusca, se cerro el descriptor" >&2
+	exit 1
 }
 
-if [[ "$OPERACION" == "SI" ]]; then
-	mapfile -t enlaces_rotos < <(find "$DIRECTORIO" -type l ! -exec test -e {} \; -print)
-	if [[ "${#enlaces_rotos[@]}" -eq 0 || -z "${enlaces_rotos[0]}" ]]; then
-		echo "No existen enlaces rotos en el directorio $DIRECTORIO"
-	else
-		FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
-		REPORTE="${RUTA_DESTINO}/auditoria_enlaces_${FECHA}.log"
-		exec 3>>"$REPORTE"
-		echo "============================AUDITORIA_ENLACES_ROTOS===============================" >&3
-		for enlace in "${enlaces_rotos[@]}"; do
-			echo "ENLACE: $enlace  - RUTA: $(readlink "$enlace")" >&3
-		done
-		echo -e "\n\n==============================PROCEDEMOS A LISTAR LA APLICACION============================" >&3
-		menu enlaces_rotos
-		echo "==================================================================================" >&3
-		exec 3>&-
-	fi
-else
-	echo "No se pudo ejecutar el script, porque no introdujo su directorio objetivo"
-	help
-	exit 1
-fi
+trap salida SIGTERM SIGINT
+
+echo "============================================ REVINCULACION INTELIGENTE ===================================" >&3
+echo "SCRIPT: revinculacion_inteligente.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: $USER" >&3
+echo "DIRECTORIO OBJETIVO: $DIRECTORIO" >&3
+echo "FECHA: $FECHA" >&3
+echo "==========================================================================================================" >&3
+echo "Los enlaces rotos encontrados son: " | tee -a "$REPORTE"
+printf "%s\n" "${enlaces_rotos[@]}" | tee -a "$REPORTE"
+echo "==========================================================================================================" >&3
+echo "OPERACIONES DE REPARACION, ELIMINACION O IGNORAR" >&3
+echo "==========================================================================================================" >&3
+
+for enlace in "${enlaces_rotos[@]}"; do
+	ruta_enlace="$(readlink -f "$enlace")"
+	echo "Tenemos el enlace roto: $enlace con ruta destino: $ruta_enlace"
+	read -n1 -p "Desea Repararlo(R), Eliminarlo(E) o Ignorarlo(I): " op
+	echo ""
+	case "$op" in
+		r|R)
+		  File_base="$(basename "$ruta_enlace")"
+		  File_nuevo="$(find "/" -xdev -type f -regextype posix-extended -regex ".*/"$File_base"$" 2>/dev/null | head -n 1)"
+		  if [[ -z "${File_nuevo}" ]]; then
+		  	echo "No es posible redireccionar $enlace porque no existe un archivo con ese nombre destino" | tee -a "$REPORTE"
+		  else
+			if ln -sf "${File_nuevo}" "$enlace" 2>/dev/null; then
+				echo "El enlace: $enlace se redirecciono correctamente, ahora apunta a: ${File_nuevo}" | tee -a "$REPORTE"
+			else
+				echo "El enlace: $enlace no se pudo redireccionar correctamente" | tee -a "$REPORTE"
+			fi
+		  fi
+		  ;;
+		e|E)
+		  if rm -vf "$enlace" 2>/dev/null; then
+			echo "El enlace: $enlace fue eliminado correctamente" | tee -a "$REPORTE"
+		  else
+			echo "El enlace: $enlace no fue eliminado" | tee -a "$REPORTE"
+		  fi
+		  ;;
+		i|I)
+		  echo "No se hizo nada, el enlace $enlace sigue existiendo tal y como estaba" | tee -a "$REPORTE"
+		  ;;
+		*)
+		  echo "Opcion no valida"
+		  ;;
+	esac
+done
+
+echo "==========================================================================================================" >&3
+
+exec 3>&-
+echo "El script finalizo con exito. Ver el reporte en: $REPORTE"

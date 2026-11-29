@@ -127,10 +127,13 @@ ________________________________________________________________________________
     - Comparación de destinos con 'readlink'
     - Recreación segura de symlinks con 'ln -sf'
     - Uso de while IFS=":" read -r enlace ruta || [[ -n "$enlace" ]];
+    - Uso de enlace="${enlace#"${enlace%%[![:space:]]*}"}" y enlace="${enlace%"${enlace##*[![:space:]]}"}" para borrar los espacios
+   del princio y del final. (ESO HAY QUE HACER CADA VEZ QUE LEEMOS ALGO EXTERNO O NO TENEMOS EL CONTROL DEL TABULADOR O SEPARADOR)
    Este enfoque evita errores humanos y asegura consistencias en sistemas
    productivos
-
-_____________________________________________________________________________
+    - Uso del dirname para sacar el directorio del archivo
+    - El uso de la verificacion si esta vacia las lineas
+_____________________________________________________________________________________________________________
 
 ## **gestor_entornos.sh**
    Nivel Intermedio-Avanzado **Temas:** Automatización de Despliegues, Gestión de Parámetros(getopts), Integridad de Enlaces simbolicos,

@@ -209,6 +209,7 @@ ________________________________________________________________________________
    - Aritmética de Punto Flotante Nativa Externa: Bash no soporta operaciones aritméticas con decimales. Para poder entregar un reporte métrico profesional y legible para la toma 
    de decisiones, el script delega el cálculo final al procesador matemático bc a través de un pipeline, configurando la precisión mediante scale=2 para transformar bytes crudos a 
    Megabytes formateados con precisión decimal.
+   - Interensante el uso de stat -c '%i': Para sacar el inodo de un archivo
 
 _____________________________________________________________________________________________________________________________________________________________________________________
 

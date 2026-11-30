@@ -8,7 +8,11 @@
 ### Uso: ./optimizador_alamcenamiento_dedup.sh -r <directorio_de_referencia> -d <directorio_destino> -m <tamaño_minimo> -s -h [help]
 
 function help {
-	echo "El script se ejecuta asi: ./optimizador_alamcenamiento_dedup.sh -r <directorio_de_referencia> -d <directorio_destino> -m <tamaño_minimo> -s <modo_simulacro> -h"
+	echo "El script se ejecuta asi: $0 -r <directorio_de_referencia> -d <directorio_destino> -m <tamaño_minimo> -s <modo_simulacro> -h"
+	echo "DESCRIPCION: Identifica archivos identicos entre un directorio de referencia (archivos originales) y un directorio destino,"
+	echo "y reemplaza las copias duplicadas en el destino por enlaces duros hacia el archivo original. El objetivo es recuperar"
+	echo "espacio en disco de forma segura y transparente, soportando filtrado por tamaño minimo, modo simulacro sin modificar el"
+	echo "sistema de archivos y un resumen del espacio ahorrado"
 	echo "   -r: Directorio de referencia (contiene los archivos originales), si se omite se toma el directorio actual"
 	echo "   -d: Directorio destino donde se buscara y se reemplazaran los archivos duplicados. Si no existe se cancela la ejecucion"
 	echo "   -m: Tamaño minimo, un umbral en bytes a partir del cual se consideraran los archivos para el analisis, por defecto es 0"
@@ -16,116 +20,150 @@ function help {
 	echo "   -h: Imprime esta guia "
 }
 
-DIRECTORIO_ORIGEN="$(pwd)"
-DIRECTORIO_ORIG_HAY="SI"
-DIRECTORIO_DEST_HAY="NO"
-LIMITE="0"
-SIMULACION="NO"
+function filtrado {
+	local -n arreglo_asociativo=$1
+	local -n arreglo=$2
+
+	for file in "${arreglo[@]}"; do
+		tamanio=$(stat -c '%s' "$file")
+		arreglo_asociativo["$tamanio"]="${arreglo_asociativo["$tamanio"]}|$file"
+	done
+}
+
+
+DIRECTORIO_REFERENCIA="$(pwd)"
+DIRECTORIO_DESTINO=""
+TAMANIO_MINIMO=0
+SIMULACRO="NO"
 
 while getopts :r:d:m:sh opt; do
 	case "$opt" in
 		r)
-		 if [[ -d "$OPTARG" ]]; then DIRECTORIO_ORIGEN="$OPTARG"; fi
-		 ;;
+		  DIRECTORIO_REFERENCIA="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO_REFERENCIA" ]]; then
+		  	echo "El directorio de referencia ingresado no existe. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
 		d)
-		 DIRECTORIO_DESTINO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO_DESTINO" ]]; then
-		 	echo "No existe el directorio destino, se cancela la ejecucion"
-		 	exit 1
-		 fi
-		 DIRECTORIO_DEST_HAY="SI"
-		 ;;
+		  DIRECTORIO_DESTINO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO_DESTINO" ]]; then
+			echo "El directorio destino ingresado no existe. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
 		m)
-		 LIMITE="$OPTARG"
-		 ;;
+		  TAMANIO_MINIMO="$OPTARG"
+		  if ! [[ "$TAMANIO_MINIMO" =~ ^[0-9]+$ ]]; then
+			echo "El valor ingrasado para el tamaño minimo no es un numero. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
 		s)
-		 SIMULACION="SI"
-		 ;;
+		  SIMULACRO="SI"
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion invalida de argumento"
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-function filtrado_por_size {
-	local -n arreglo=$1
-	local -n arreglo_salida=$2
-	for file in "${arreglo[@]}"; do
-		local TAMAÑO="$(stat -c '%s' "$file")"
-		arreglo_salida[$TAMAÑO]="${arreglo_salida[$TAMAÑO]}"%"$file"
-	done
-}
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
 
-AHORRADO=0
-
-if [[ "$DIRECTORIO_DEST_HAY" == "SI" ]]; then
-
-	if [[ "$SIMULACION" == "SI" ]]; then
-	        echo "======================================================SIMULACRO========================================"
-	else
-        	echo "===============================================EJECUCION REAL=========================================="
-	fi
-	mapfile -t files_origen < <(find "$DIRECTORIO_ORIGEN" -type f -size +"${LIMITE}c")
-	mapfile -t files_destino < <(find "$DIRECTORIO_DESTINO" -type f -size +"${LIMITE}c")
-	## Filtramos por tamaño, la clave es el tamaño en bytes y el valor es una cadena con los nombres
-	## de todos los archivos que cumplen esa condicion de tamaño con un separador %
-
-	declare -A files_por_size_origen
-
-	filtrado_por_size files_origen files_por_size_origen
-
-	for file_destino in "${files_destino[@]}"; do
-		tamaño_destino=$(stat -c "%s" "$file_destino")
-		if [[ -n "${files_por_size_origen[$tamaño_destino]}" ]]; then
-			cadena_origen="${files_por_size_origen[$tamaño_destino]}"
-			cadena_origen="${cadena_origen#%}"
-
-			## Aplicamos un read con IFS y un here string
-			IFS="%" read -r -a opciones_origen <<< "$cadena_origen"
-			hash_destino="$(sha256sum "$file_destino" | gawk '{print $1}')"
-			inodo_destino=$(stat -c "%i" "$file_destino")
-
-			for file_origen in "${opciones_origen[@]}"; do
-				inodo_origen=$(stat -c "%i" "$file_origen")
-				hash_origen="$(sha256sum "$file_origen" | gawk '{print $1}')"
-				if (( inodo_destino == inodo_origen )); then
-					echo "El archivo destino: $file_destino ya es un enlace duro del archivo original: $file_origen"
-					break
-				else
-					if [[ "$hash_destino" == "$hash_origen" ]]; then
-						AHORRADO=$(( AHORRADO + tamaño_destino))
-						if [[ "$SIMULACION" == "SI" ]]; then
-							echo "Como es un simulacro no se modifica el sistema de archivos"
-							echo "Pero sabemos que el archivo $file_destino es una copia del archivo $file_origen"
-						else
-							rm -fv "$file_destino"
-							if ln "$file_origen" "$file_destino" 2>/dev/null; then
-								echo "Se creo correctamente el enlace duro"
-								echo "El enlace duro: $file_destino -> $file_origen"
-							else
-								echo "No se pudo crear correctamente el enlace duro $file_destino"
-							fi
-						fi
-						break
-					fi
-				fi
-			done
-		fi
-	done
+if [[ -z "$DIRECTORIO_DESTINO" ]]; then
+	echo "No hay valores suficientes para hacer correr al script. Saliendo del script" >&2
+	exit 1
 fi
 
-## ==========================================================
-## 			REPORTE
-## ==========================================================
+echo "======================================= OPTIMIZADOR DE ALMACENAMIENTO CON DEDUP ============================="
+echo "SCRIPT: optimizador_almacenamiento_dedup.sh"
+echo "HOSTNAME: $HOSTNAME"
+echo "USUARIO: $USER"
+echo "DIRECTORIO DE REFERENCIA: $DIRECTORIO_REFERENCIA"
+echo "DIRECTORIO DESTINO: $DIRECTORIO_DESTINO"
+echo "FECHA: $FECHA"
+echo "============================================================================================================="
 
-if [[ "$SIMULACION" == "SI" ]]; then
-	echo "Si lanzamos este script en ejecucion real se estaria ahorrando $AHORRADO bytes"
-else
-	echo "Se ahorro un total de $AHORRADO bytes eliminando esos duplicados y copias de archivos"
+if [[ "$SIMULACRO" == "SI" ]]; then
+	echo "[INFO] El script esta corriendo en modo simulacro"
+	echo "======================================================================================="
+fi
+
+mapfile -t files_referencia < <(find "$DIRECTORIO_REFERENCIA" -type f -size +"${TAMANIO_MINIMO}"c)
+mapfile -t files_destino < <(find "$DIRECTORIO_DESTINO" -type f -size +"${TAMANIO_MINIMO}"c)
+CANTIDAD_REFERENCIA="${#files_referencia[@]}"
+CANTIDAD_DESTINO="${#files_destino[@]}"
+
+if (( CANTIDAD_REFERENCIA == 0 || CANTIDAD_DESTINO == 0 )); then
+	echo "No hay archivos necesarios" >&2
+	exit 0
+fi
+
+## Filtrando por tamaño ambos mapfile
+
+declare -A files_filtrado_referencia
+
+filtrado files_filtrado_referencia files_referencia
+
+total_simulacro=0
+total_ahorrado=0
+
+for file in "${files_destino[@]}"; do
+
+	tamanio_file_destino=$(stat -c '%s' "$file")
+	hash_destino="$(sha256sum "$file" | gawk '{print $1}')"
+	inode_destino="$(stat -c '%i' "${file}")"
+
+	if [[ -n "${files_filtrado_referencia["$tamanio_file_destino"]}" ]]; then
+
+		cadena="${files_filtrado_referencia["$tamanio_file_destino"]}"
+		cadena="${cadena#|}"
+		### Aplicamos un here string con una lectura con salida a arreglo
+		IFS="|" read -r -a files_de_tamanio <<< "${cadena}"
+
+		for archivo_de_tamanio in "${files_de_tamanio[@]}"; do
+
+			inode_archivo_tamanio="$(stat -c '%i' "${archivo_de_tamanio}")"
+			hash_archivo_tamanio="$(sha256sum "${archivo_de_tamanio}" | gawk '{print $1}')"
+
+			if (( inode_destino == inode_archivo_tamanio )); then
+				echo "El archivo '$file' es un enlace duro del archivo '$archivo_de_tamanio'"
+				break
+			elif [[ "$hash_destino" == "$hash_archivo_tamanio" ]]; then
+				echo "El archivo ${file} es una copia del archivo ${archivo_de_tamanio}"
+				if [[ "$SIMULACRO" == "SI" ]]; then
+					echo "Como es un simulacro no modificamos nada"
+					total_simulacro=$(( total_simulacro + tamanio_file_destino ))
+				else
+					if rm -vf "$file" 2>/dev/null; then
+						echo "Eliminamos correctamente la copia: $file"
+						echo "Y ahora crearemos un enlace duro"
+						if ln "${archivo_de_tamanio}" "${file}" 2>/dev/null; then
+							echo "Ahora $file es un enlace duro a ${archivo_de_tamanio}"
+							total_ahorrado=$(( total_ahorrado + tamanio_file_destino ))
+						else
+							echo "No se pudo crear el enlace duro"
+						fi
+					else
+						echo "No se pudo eliminar la copia ${file}"
+					fi
+				fi
+				break
+			fi
+		done
+	else
+		echo "No hay archivos de referencia en el orgien de ese tamaño"
+	fi
+done
+
+if [[ "$SIMULACRO" == "SI" ]]; then
+	echo "Si no estuvieramos en simulacro, nos hubieramos ahorrado $total_simulacro bytes"
+elif [[ "$SIMULACRO" == "NO" ]]; then
+	echo "Nos ahorramos $total_ahorrado bytes"
 fi

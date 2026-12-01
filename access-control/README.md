@@ -60,11 +60,11 @@ Problemas que resuelve:
 
   Curiosidad Técnica:
   El script destaca por su alta eficiencia al combinar comandos avanzados que evitan la sobrecarga del procesador
-  - find ... -exec stat ... {} +; En lugar de ejecutar stat una vez por cada archivo encontrado.
+  - find ... -exec stat ... {} \; : En lugar de ejecutar stat una vez por cada archivo encontrado.
   - mapfile -t: Carga todos los resultados de una sola vez en un array de Bash, evitando el uso de bucles while que son mas lentos
   - uso de realpath para sacar la ruta verdadera.
-  - Uso de la expresio archivo="${file%%$'\t'*}", para sacar solo la ruta del archivo contenido en el mapfile
-
+  - Usamos gawk para sacar solo la ruta
+  - Uso de la variable global $SUDO_USER para saber que usuario esta ejecutando el sudo, osea no el efectivo, sino quien lanzo el script
 ______________________________________________________________________________________________________________
 
 ## **detector_permisos_inseguros.sh** 

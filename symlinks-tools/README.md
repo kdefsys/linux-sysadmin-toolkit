@@ -257,7 +257,6 @@ ________________________________________________________________________________
    sed -i "$(( LINEAS - CONTEO + 1 )),\$d" "$HISTORIAL"
    Esta instrucción de sed elimina en caliente las líneas desde la versión consumida hasta el final del archivo. Esto permite realizar múltiples rollbacks consecutivos (v3 ➔ v2 ➔ v1)
    de forma matemáticamente exacta y limpia los registros de versiones que hayan sido eliminadas físicamente del disco.
-
 _____________________________________________________________________________________________________________________________________________________________________________________
 
 ## **auditor_seguridad_symlinks.sh**

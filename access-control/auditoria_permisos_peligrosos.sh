@@ -10,13 +10,23 @@
 function help {
 	echo "El script debe de ejecutarse asi: sudo ./auditoria_permisos_peligrosos.sh -d <directorio> [-h]"
 	echo "Es obligatorio que se ejecute con privilegio sudo"
+	echo "DESCRIPCION: Inspecciona un directorio objetivo especificado para detectar archivos regulares con los bits SUID o SGID"
+	echo "activos, y clasifica cada hallazgo segun si reside en rutas estandares del sistema o en ubicaciones fuera de ellas"
+	echo "y genera un archivo de registro con el resumen de resultados."
+	echo -e "\n"
 	echo "   -d : Directorio objetivo. Si no se introduce la bandera, se asume el directorio actual."
-	echo "   -h : Iprime esta guia"
+	echo "   -h : Imprime esta guia"
+	echo -e "\n"
+}
+
+function salida {
+	exec 3>&- 2>/dev/null || true
+	echo "Salida de emergencia activada" >&2
+	exit 1
 }
 
 if [[ "$EUID" -ne 0 ]]; then
-	echo "El script no se ejecuto con privilegio sudo" >&2
-	help
+	echo "El script si o si debe de ejecutarse con permisos de superusuario" >&2
 	exit 1
 fi
 
@@ -25,72 +35,72 @@ DIRECTORIO="$(pwd)"
 while getopts :d:h opt; do
 	case "$opt" in
 		d)
-		 DIRECTORIO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
-		 	echo "El directorio ingresado no existe. Saliendo del script" >&2
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
+			echo "El directorio ingresado no existe. Saliendo del script" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion ingresada invalida"
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
 DIRECTORIO="$(realpath "$DIRECTORIO")"
-
-### ============================================================================================
-### 		BUSQUEDA DE ARCHIVOS QUE TENGAN EL SETUID Y EL SETGID ACTIVADOS
-### ============================================================================================
-
-mapfile -t files < <(find "$DIRECTORIO" -type f \( -perm -4000 -or -perm -2000 \) -exec stat -c "%n|%U|%G|%a" {} \; | gawk -F "|" 'BEGIN{OFS="\t"}{print $1, $2, $3, $4}')
-if [[ "${#files[@]}" -eq 0 ]]; then
-	echo "No se encontraron archivos con permisos especiales en ese directorio"
-	exit 0
-fi
-
-### =======================================================
-### 		DIRECTORIOS ESTANDARES
-### ======================================================
-
-DIRECTORIOS_ESTANDARES=("/bin/" "/sbin/" "/usr/bin/" "/usr/sbin/" "/lib/" "/lib64/" "/usr/lib/" "/usr/lib64/")
 FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
 REPORTE="auditoria_setuid_setgid_${FECHA}.log"
-if [[ -f "$REPORTE" ]]; then rm -f "$REPORTE"; fi
+>"$REPORTE"
 exec 3>>"$REPORTE"
+trap salida SIGTERM SIGINT
 
-echo "================================================== AUDITORIA SETUID Y SETGID ==================================================" >&3
-echo "DIRECTORIO: $DIRECTORIO" >&3
+echo "==================================== AUDITORIA DE PERMISOS PELIGROSOS =================================" >&3
+echo "SCRIPT: auditoria_permisos_peligrosos.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: ${SUDO_USER:-$USER}" >&3
 echo "FECHA: $FECHA" >&3
-echo "LISTA DE ARCHIVOS ENCONTRADOS" >&3
-echo -e "RUTA\t\tUSUARIO\t\tGRUPO\t\tPERMISOS" >&3
-printf "%s\n" "${files[@]}" >&3
+echo "DIRECTORIO OBJETIVO: $DIRECTORIO" >&3
+echo "=======================================================================================================" >&3
 
+mapfile -t files < <(find "$DIRECTORIO" -type f \( -perm -4000 -o -perm -2000 \) -exec stat -c '%a|%U|%G|%n' {} \; 2>/dev/null)
+CANTIDAD="${#files[@]}"
 archivos_criticos=0
 
-for file in "${files[@]}"; do
-	SALIDA=0
-	archivo="${file%%$'\t'*}"
+if [[ "$CANTIDAD" -eq 0 || -z "${files[@]}" ]]; then
+	echo "No hay archivos con permisos peligrosos en este directorio" >&3
+else
+	echo "Si se encontraron archivos con permisos peligrosos en este directorio. Estos son: " >&3
+	printf "%s\n" "${files[@]}" >&3
+	echo "===========================================================================================" >&3
+	echo "Los directorios binarios aceptables para este script fueron: " >&3
+	DIRECTORIOS_BINARIOS=("/bin/" "/sbin/" "/usr/bin/" "/usr/sbin/" "/lib/" "/lib64/" "/usr/lib/" "/usr/lib64/")
+	printf "%s\n" "${DIRECTORIOS_BINARIOS[@]}" >&3
+	echo "===========================================================================================" >&3
 
-	for directorio in "${DIRECTORIOS_ESTANDARES[@]}"; do
-		if [[ "$archivo" == "${directorio}"* ]]; then
-			echo "[OK] El archivo $archivo pertenece a los directorios estandares permitidos" >&3
-			SALIDA=1
-			break
+	for registro in "${files[@]}"; do
+		ruta="$(echo "$registro" | gawk -F "|" '{print $4}')"
+		encontro=0
+		for ruta_especial in "${DIRECTORIOS_BINARIOS[@]}"; do
+			if [[ "${ruta}" =~ ^"${ruta_especial}".* ]]; then
+				echo "[OK] El archivo $ruta esta dentro de los directorios binarios" >&3
+				encontro=1
+				break
+			fi
+		done
+		if (( encontro == 0 )); then
+			archivos_criticos=$(( archivos_criticos + 1 ))
+			echo "[CRITICO] El archivo $ruta no esta dentro de los directorios binarios" >&3
 		fi
 	done
-	if (( SALIDA == 0 )); then
-		(( archivos_criticos++ ))
-		echo "[CRITICO] El archivo $archivo tiene los permisos especiales activados y no pertenece a los directorios estandares permitidos" >&3
-	fi
-done
-
-echo "Auditoria_permisos_peligrosos.sh ha concluido correctamente. El reporte puede verlo en $REPORTE"
-echo "En total se encontraron $archivos_criticos archivos criticos"
+fi
+echo "=============================================================================================" >&3
+echo "En total se encontraron $archivos_criticos archivos criticos en el directorio $DIRECTORIO del sistema" >&3
 exec 3>&-
+echo "El script finalizo con exito. Ver el reporte en $REPORTE"
+trap -- SIGTERM SIGINT

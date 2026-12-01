@@ -7,6 +7,12 @@
 
 function help {
 	echo "El script debe de ejecutarse asi: ./auditor_seguridad_symlinks.sh -d <directorio_objetivo> -r <ruta_archivo> [--quarantine] [-h]"
+	echo "DESCRIPCION: Audita un directorio objetivo para detectar riesgos de seguridad asociados a enlaces simbolicos y enlaces duros"
+	echo "(como enlaces simbolicos que apuntan a rutas sensibles del sistema, enlaces duros multiples sobre ejecutables privilegiados"
+	echo "en ubicaciones no autorizadas y enlaces simbolicos que cruzan hacia distintos dispositivos o puntos de montaje). El script"
+	echo "registra todos los hallazgos y acciones en un archivo de reporte con marca de tiempo, permitiendo eliminar de forma"
+	echo "automatica los enlaces simbolicos de riesgo alto cuando se active el modo de cuarentena."
+	echo -e "\n"
 	echo "	 -d : Directorio objetivo a inspeccionar"
 	echo "	 -r : Ruta del archivo que contiene los enlaces simbolicos"
 	echo "   --quarantine : Modo estricto que elimina automaticamente symlinks de Riesgo Alto (apuntando a /etc o /root)"
@@ -14,147 +20,161 @@ function help {
 }
 
 DIRECTORIO="$(pwd)"
-RUTA="$(pwd)"
-ESTRICTO="NO"
+RUTA_ENLACES="$(pwd)"
+CUARENTENA="NO"
 
 while getopts :d:r:qh opt; do
 	case "$opt" in
 		d)
 		  DIRECTORIO="$OPTARG"
 		  if [[ ! -d "$DIRECTORIO" ]]; then
-			echo "El directorio ingresado no existe. Saliendo del script..." >&2
+			echo "El directorio ingresado no existe. Saliendo del script" >&2
 			exit 1
 		  fi
 		  ;;
 		r)
-		  RUTA="$OPTARG"
-		  if [[ ! -d "$RUTA" ]]; then
-			echo "La ruta para el reporte especificada no existe. Saliendo del script..." >&2
+		  RUTA_ENLACES="$OPTARG"
+		  if [[ ! -d "$RUTA_ENLACES" ]]; then
+			echo "El directorio que deberia de contener los enlaces no existe. Saliendo del script" >&2
 			exit 1
 		  fi
 		  ;;
 		q)
-		  ESTRICTO="SI"
+		  CUARENTENA="SI"
 		  ;;
 		h)
 		  help
 		  exit 0
 		  ;;
 		*)
-		  echo "Operacion ingresada no valida"
+		  echo "Opcion ingresada no valida" >&2
 		  help
 		  exit 1
 		  ;;
 	esac
 done
 
-FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
-REPORTE="${RUTA}/reporte_${FECHA}.log"
->"$REPORTE"
+function salida {
+	exec 3>&- 2>/dev/null || true
+	echo "Salida de emergencia activada" >&2
+	exit 1
+}
 
+trap salida SIGTERM SIGINT
+
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+REPORTE="reporte_seguridad_symlinks_${FECHA}.log"
+>"$REPORTE"
 exec 3>>"$REPORTE"
 
-## -------------------------------------------------------------------------------------------------------------------
-##			RASTREO DE ENLACES SIMBOLICOS PELIGROSOS (Symlink Poisoning)
-## -------------------------------------------------------------------------------------------------------------------
+echo "================================================ AUDITOR SEGURIDAD SYMLINKS ============================================" >&3
+echo "SCRIPT: auditor_seguridad_symlinks.sh" >&3
+echo "HOSTNAME : $HOSTNAME" >&3
+echo "USUARIO: $USER" >&3
+echo "DIRECTORIO OBJETIVO: $DIRECTORIO" >&3
+echo "RUTA DE ENLACES: $RUTA_ENLACES" >&3
+echo "FECHA: $FECHA" >&3
+echo "MODO CUARENTENA: $CUARENTENA" >&3
+echo "========================================================================================================================" >&3
 
-echo "=================================== RASTREO DE ENLACES SIMBOLICOS PELIGROSOS (Symlink Poisoning) ========================================" >&3
-echo "Directorio: $DIRECTORIO" >&3
-echo "Fecha: $FECHA" >&3
+### RASTREO DE ENLACES SIMBOLICOS PELIGROSOS
 
-mapfile -t enlaces < <(find "$DIRECTORIO" -type l)
-CANTIDAD_ENLACES="${#enlaces[@]}"
-if (( CANTIDAD_ENLACES == 0 )); then
-	echo "No existen enlaces symbolicos en este directorio" >&3
+echo "======================== RASTREO DE ENLACES SIMBOLICOS PELIGROSOS ===========================" >&3
+
+mapfile -t enlaces_simbolicos < <(find "$DIRECTORIO" -type l 2>/dev/null)
+CANTIDAD="${#enlaces_simbolicos[@]}"
+if (( CANTIDAD == 0 )); then
+	echo "No hay enlaces simbolicos en el directorio objetivo $DIRECTORIO" >&3
 else
-	if [[ "$ESTRICTO" == "NO" ]]; then
-		echo "No se activo la bandera de cuarentena, asi que solo habra un reporte" >&3
-	else
-		echo "Se activo la bandera de cuarentena, asi que si haremos la eliminacion" >&3
-	fi
 	RUTAS_SENSIBLES=("/etc/passwd" "/etc/shadow" "/etc/sudoers" "/root/.ssh" "/proc/" "/sys/")
-	for enlace in "${enlaces[@]}"; do
-		Ruta_objetivo="$(readlink -f "$enlace")"
+	for enlace in "${enlaces_simbolicos[@]}"; do
+		error=0
+		ruta_enlace="$(readlink -f "$enlace")"
+		echo "-----------------------------------------------------------------------------------------------" >&3
 		for ruta in "${RUTAS_SENSIBLES[@]}"; do
-			if [[ "$Ruta_objetivo" =~ ^"$ruta" ]]; then
-				echo "----------------------------------------------------------------------------------------------------" >&3
-				echo "[ALERTA] Amenaza de riesgo alto" >&3
-				echo "El enlace es: $enlace con usuario dueño $(stat -c '%U' "$enlace") y apunta a la ruta: $Ruta_objetivo" >&3
-				if [[ "$ESTRICTO" == "SI" ]]; then
-					if rm -fv "$enlace" 2>/dev/null; then
-						echo "Enlace peligroso eliminado correctamente" >&3
+			if [[ "$ruta_enlace" =~ ^"${ruta}".*$ ]]; then
+				echo "ENLACE: $enlace  USUARIO: $(stat -c '%U' "${enlace}")  DESTINO: ${ruta_enlace}  ESTADO: PELIGRO" >&3
+				if [[ "$CUARENTENA" == "SI" ]]; then
+					if rm -vf "$enlace" 2>/dev/null; then
+						echo "El enlace se elimino correctamente por apuntar a una ruta critica" >&3
 					else
-						echo "No se puedo eliminar correctamente ese enlace" >&3
+						echo "El enlace no se pudo eliminar correctamente" >&3
 					fi
-					echo "----------------------------------------------------------------------------------------------------" >&3
 				fi
+				error=$(( error + 1 ))
+				break
 			fi
 		done
+		if (( error == 0 )); then
+			echo "ENLACE: $enlace  USUARIO: $(stat -c '%U' "${enlace}")  DESTINO: ${ruta_enlace}  ESTADO: OKEY" >&3
+		fi
+		echo "-----------------------------------------------------------------------------------------------" >&3
 	done
 fi
 
-## --------------------------------------------------------------------------------------------------------------------
-##		Auditoria de Hard Links Sospechosos en Binarios/Archivos SUID
-## --------------------------------------------------------------------------------------------------------------------
+### AUDITORIA DE ENLACES DUROS SOBRE EJECUTABLES PRIVILEGIADOS
 
-ARCHIVOS_CRITICOS=("/bin" "/usr/bin" "/sbin")
-mapfile -t files_peligrosos < <(find "$DIRECTORIO" -type f \( -perm -4000 -o -perm -2000 \) -exec test -x {} \; -print)
-CANTIDAD="${#files_peligrosos[@]}"
-
-if (( CANTIDAD == 0 )); then
-	echo "No existen archivos ejecutables con permisos SUID o SGID" >&3
+echo "================ AUDITORIA DE ENLACES DUROS SOBRE EJECUTABLES PRIVILEGIADOS ====================" >&3
+mapfile -t files_privilegiados < <(find "$DIRECTORIO" -type f \( -perm -4000 -o -perm -2000 \) -exec test -x {} \; -print 2>/dev/null)
+CANTIDAD2="${#files_privilegiados[@]}"
+if (( CANTIDAD2 == 0 )); then
+	echo "No hay archivos privilegiados en este directorio objetivo $DIRECTORIO" >&3
 else
-	echo "Se encontraron $CANTIDAD archivos con permisos SUID/SGID. Analizando enlaces duros..." >&3
-	# Arreglo asociativo para recordar inodos procesados y evitar reportes duplicados
-	declare -A inodos_procesados
-	for archivo in "${files_peligrosos[@]}"; do
-		read -r num_enlaces inodo < <(stat -c '%h %i' "$archivo" 2>/dev/null)
-		# Si ya auditamos este inodo en un archivo anterior, lo omitimos
-		if [[ -n "${inodos_procesados[$inodo]}" ]]; then
+	declare -A registro_inodos
+	for file in "${files_privilegiados[@]}"; do
+		enlaces_duros="$(stat -c '%h' "${file}")"
+		inodo="$(stat -c '%i' "${file}")"
+		if [[ "${registro_inodos["$inodo"]}" != "HAY" ]]; then
+			registro_inodos["$inodo"]="HAY"
+		else
 			continue
 		fi
-		if (( num_enlaces > 1 )); then
-			inodos_procesados["$inodo"]=1
-			echo "[ALERTA] El ejecutable sensible $archivo tiene $num_enlaces enlaces duros (Inodo: $inodo)" >&3
-			mapfile -t referencias_duplicadas < <(find "$DIRECTORIO" -samefile "$archivo" 2>/dev/null)
-			for ref in "${referencias_duplicadas[@]}"; do
-				if [[ "$ref" != "$archivo" ]]; then
-					echo "  --> Enlace duro detectado en: $ref" >&3
+		echo "----------------------------------------------------------------------------" >&3
+		if (( enlaces_duros > 1 )); then
+			echo "[ALERTA] ARCHIVO: $file  ENLACES_DUROS: $enlaces_duros" >&3
+			echo "ENLACES DUROS: " >&3
+			mapfile -t referencias < <(find "$DIRECTORIO" -samefile "${file}" 2>/dev/null)
+			for ref in "${referencias[@]}"; do
+				if [[ "$ref" != "$file" ]]; then
+					echo "-> Enlace duro detectado en: $ref" >&3
 					if [[ "$ref" =~ ^(/tmp/|/var/tmp/|/home/|tmp/|var/tmp/|home/) ]]; then
-						echo "  [AMENAZA DE RIESGO ALTO] ¡Se encontró un Hard Link a un binario SUID en una ruta no autorizada!: $ref" >&3
+						echo "[ALERT]Se encontro un hard link a un binario SUID en una ruta no autorizada: $ref" >&3
+					else
+						echo "[OK]" >&3
 					fi
 				fi
 			done
 		fi
+		echo "----------------------------------------------------------------------------" >&3
 	done
 fi
 
-## ---------------------------------------------------------------------------------------------------------------------------
-## 		Identificacion de Symlinks Cruzados entre Puntos de Montaje (Cross-Device Symlinks)
-## ---------------------------------------------------------------------------------------------------------------------------
+### IDENTIFICACION DE ENLACES SIMBOLICOS ENTRE DISTINTOS DISPOSITIVOS
+
+echo "=========================== IDENTIFICACION DE ENLACES SIMBOLICOS ENTRE DISTITNOS DISPOSITIVOS =========================" >&3
 
 mapfile -t enlaces_simbolicos < <(find "$DIRECTORIO" -type l 2>/dev/null)
-CANTIDAD_ENLACES="${#enlaces_simbolicos[@]}"
-
-if (( CANTIDAD_ENLACES == 0 )); then
-	echo "No hay enlaces simbolicos en ese directorio" >&3
+CANTIDAD="${#enlaces_simbolicos[@]}"
+if (( CANTIDAD == 0 )); then
+	echo "No hay enlaces simbolicos en ese directorio objetivo $DIRECTORIO" >&3
 else
-	echo "Analizando $CANTIDAD_ENLACES enlaces simbolicos en busca de saltos entre particiones..." >&3
 	for enlace in "${enlaces_simbolicos[@]}"; do
-		dev_enlace=$(stat -c '%d' "$enlace")
-		ruta="$(readlink -f "$enlace")"
-		if [[ -z "$ruta" || ! -e "$ruta" ]]; then
-			echo "La ruta del enlace $enlace ya no existe, entonces es un enlace roto, lo ignoramos" >&3
+		dev_enlace="$(stat -c '%d' "${enlace}")"
+		destino="$(readlink -f "${enlace}")"
+		echo "---------------------------------------------------------------------------------------------" >&3
+		if [[ ! -e "$destino" || -z "$destino" ]]; then
+			echo "El destino no existe. El enlace $enlace es un enlace roto" >&3
 		else
-			dev_destino=$(stat -c '%d' "$ruta")
-			if [[ -n "$dev_enlace" && -n "$dev_destino" && "$dev_enlace" != "$dev_destino" ]]; then
-				echo "[ALERTA - RIESGO MEDIO] Symlink Cruzado (Cross-Device) detectado:" >&3
-				echo "  --> Enlace:  $enlace (Dispositivo ID: $dev_enlace)" >&3
-				echo "  --> Destino: $destino_real (Dispositivo ID: $dev_destino)" >&3
+			dev_destino="$(stat -c '%d' "${destino}")"
+			if [[ -n "$dev_enlace" && -n "$dev_destino" && "$dev_destino" != "$dev_enlace" ]]; then
+				echo "[ALERT] El enlace y el destino difieraen en el punto de montaje" >&3
+				echo "ENLACE: $enlace   DISPOSITIVO: $dev_enlace" >&3
+				echo "DESTINO: $destino   DISPOSITIVO: $dev_destino" >&3
 			fi
 		fi
+		echo "---------------------------------------------------------------------------------------------" >&3
 	done
 fi
 
 exec 3>&-
-echo "auditor_seguridad_symlinks.sh terminada con exito. Puede ver el reporte en $REPORTE"
+echo "El script finalizo con exito. Ver el reporte en $REPORTE"

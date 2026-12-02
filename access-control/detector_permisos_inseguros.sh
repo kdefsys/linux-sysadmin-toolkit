@@ -10,136 +10,163 @@
 ### Uso: sudo ./detector_permisos_inseguros.sh -d <directorio> -c -f <directorio> [-h]
 
 if [[ "${EUID}" -ne 0 ]]; then
-	echo "No hay prilegio de superusuario" >&2
+	echo "No hay privilegio de superusuario" >&2
 	exit 1
 fi
 
 function help {
 	echo "El script debe ejecutarse asi: sudo ./detector_permisos_inseguros.sh -d <directorio> -c -f <directorio> [-h]"
+	echo "Si o si como superusuario"
+	echo "DESCRIPCION: Detecta archivos regulares con permisos de lectura y escritura para otros usuarios, audita la proteccion"
+	echo "contra borrado compartido en directorios criticos predefinidos y ofrece correcion interactiva en un directorio indicado"
+	echo "registrando los resultados en un archivo de log con marca de tiempo"
+	echo -e "\n"
 	echo " -d : Directorio a examinar. Si no se introduce la bandera, se asumira que es el directorio actual"
 	echo " -c : Ejecuta la auditoria de directorios criticos predefinidos /tmp/ , /var/tmp"
 	echo " -f : Ejecuta la correcion interactiva sobre el directorio especificado"
 	echo " -h : Imprime esta guia"
 }
 
-DIRECTORIO_OBJETIVO="$(pwd)"
-AUDITORIA=0
-INTERACTIVIDAD=0
-BUSQUEDA=0
+DIRECTORIO="$(pwd)"
+AUDITORIA_DIRECTORIOS="NO"
+DIRECTORIO_CORR=""
 
 while getopts :d:cf:h opt; do
 	case "$opt" in
 		d)
-		 DIRECTORIO_OBJETIVO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO_OBJETIVO" ]]; then
-		 	echo "El directorio ingresado no existe. Saliendo del script" >&2
-			exit 1
-		 fi
-		 BUSQUEDA=1
-		 ;;
-		c)
-		 AUDITORIA=1
-		 ;;
-		f)
-		 DIRECTORIO_INTERACTIVO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO_INTERACTIVO" ]]; then
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
 			echo "El directorio ingresado no existe. Saliendo del script" >&2
+		 	exit 1
+		  fi
+		  ;;
+		c)
+		  AUDITORIA_DIRECTORIOS="SI"
+		  ;;
+		f)
+		  DIRECTORIO_CORR="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO_CORR" ]]; then
+			echo "El directorio ingresado para ser corregido de manera interactiva no existe. Saliendo del script" >&2
 			exit 1
-		 fi
-		 INTERACTIVIDAD=1
-		 ;;
+		  fi
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion ingresada no valida" >&2
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
-REPORTE="detector_${FECHA}.log"
-DIRECTORIOS_ESPECIALES=("/tmp" "/var/tmp")
-
-if [[ -f "$REPORTE" ]]; then
-	rm -f "$REPORTE"
+DIRECTORIO="$(realpath "$DIRECTORIO")"
+if [[ -n "$DIRECTORIO_CORR" ]]; then
+	DIRECTORIO_CORR="$(realpath "$DIRECTORIO_CORR")"
 fi
 
+function salida {
+	exec 3>&- 2>/dev/null || true
+	echo "Salida de emergencia activada" >&2
+	exit 1
+}
+
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+REPORTE="detector_${FECHA}.log"
+>"$REPORTE"
 exec 3>>"$REPORTE"
+trap salida SIGTERM SIGINT SIGHUP
+DIRECTORIOS_ESPECIALES=("/tmp/" "/var/tmp/")
+
+echo "================================== DETECTOR DE PERMISOS INSEGUROS ====================================" >&3
+echo "SCRIPT: detector_permisos_inseguros.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: ${SUDO_USER:-$USER}" >&3
+echo "DIRECTORIO OBJETIVO: $DIRECTORIO" >&3
+echo "DIRECTORIO DE CORRECCION: $DIRECTORIO_CORR" >&3
+echo "AUDITORIA DE DIRECTORIOS: $AUDITORIA_DIRECTORIOS" >&3
+echo "DIRECTORIOS ESPECIALES PARA LA AUDITORIA DE DIRECTORIOS: ${DIRECTORIOS_ESPECIALES[*]}" >&3
+
+### ======================================================================
+### 		LOCALIZACION DE ARCHIVOS CON PERMISOS INSEGUROS
+### ======================================================================
 
 function busqueda_archivos_inseguros {
+	echo "=================================================================================" >&3
+	echo "Los archivos con permiso de lectura y escritura en el campo OTROS son: " >&3
+	echo "=================================================================================" >&3
 	local ruta_directorio="$1"
-	mapfile -t files_inseguros < <(find "$ruta_directorio" -type f -perm -o=rw -exec stat -c "%n|%a|%U|%u|%G|%F" {} \; | gawk -F "|" 'BEGIN{OFS="\t"}{print $1, $2, $3, $4, $5, $6}')
-	if [[ "${#files_inseguros[@]}" -eq 0 ]]; then
-		echo "No hay archivos con permisos de lectura y escritura para otros usuarios." >&3
+	mapfile -t files < <(find "${ruta_directorio}" -type f -perm -o=rw -exec stat -c '%a|%U|%G|%n' {} \; 2>/dev/null)
+	CANTIDAD="${#files[@]}"
+	if (( CANTIDAD == 0 )); then
+		echo "No hay" >&3
 	else
-		echo "=========================================================================" >&3
-		echo "Lista de archivos con permisos de lectura y escritura para otros usuarios" >&3
-		printf "%s\n" "${files_inseguros[@]}" >&3
-		echo "=========================================================================" >&3
+		echo -e "PERMISOS\t\tUSUARIO\t\tGRUPO\t\tRUTA" >&3
+		printf "%s\n" "${files[@]}" | gawk -F "|" 'BEGIN{OFS="\t"}{print $1, $2, $3, $4}' >&3
 	fi
 }
 
-function auditoria_de_directorios_criticos {
-	echo "=================================================================================" >&3
-	echo "REPORTE DE STICKY BIT DE DIRECTORIOS ESPECIALES" >&3
-	echo "=================================================================================" >&3
+### =======================================================================
+### 		EVALUACION DE LOS DIRECTORIOS COMPARTIDOS
+### =======================================================================
 
+function auditoria_de_directorios_criticos {
+	echo "==================================================================================" >&3
+	echo "REPORTE DE STICKY BIT DE DIRECTORIOS ESPECIALES" >&3
+	echo "==================================================================================" >&3
 	for directorio in "${DIRECTORIOS_ESPECIALES[@]}"; do
-		if [[ -k "$directorio" ]]; then
-			echo "[OK] El directorio $directorio de la lista DIRECTORIOS ESPECIALES si tiene el STICKY BIT activado" >&3
-		else
-			echo "[CRITICO] El directorio $directorio de la lista de DIRECTORIOS ESPECIALES no tiene el STICKY BIT activado" >&3
+		if [[ -d "$directorio" && -k "$directorio" ]]; then
+			echo "[OK] EL directorio $directorio si tiene activado el sticky bit para evitar el borrado de contenido ajeno" >&3
+		elif [[ ! -d "$directorio" ]]; then
+			echo "[ERROR] El directorio especial $directorio implementado no existe" >&3
+		elif [[ ! -k "$directorio" ]]; then
+			echo "[CRITICO] El directorio especificado $directorio no tiene el sticky bit activado" >&3
 		fi
 	done
 }
 
-function correcion_interactiva {
-	echo "================================================================================" >&3
-	echo "CORRECION INTERACTIVA"
-	echo "================================================================================" >&3
+### =================================================================
+### 		CORRECION INTERACTIVA DEL DIRECTORIO
+### =================================================================
 
+function correccion_interactiva {
+	echo "==================================================================================" >&3
+	echo "CORRECCION INTERACTIVA" >&3
+	echo "==================================================================================" >&3
 	local ruta_directorio="$1"
 	if [[ -k "$ruta_directorio" ]]; then
-		echo "El directorio $ruta_directorio tiene el sticky bit activado, esta seguro" >&3
+		echo "[OK] El directorio $ruta_directorio ya contiene el sticky bit activado" >&3
 	else
-		echo "El directorio $ruta_directorio no tiene el sticky bit activado" >&3
-		read -p "Desea activarlo? (S|N): " op
+		echo "[ALERT] El directorio $ruta_directorio no tiene el sticky bit activado" >&3
+		read -n1 -p "Desea activarlo? (y|n): " op
+		echo ""
 		case "$op" in
-			s|S)
-				echo "Se activo la opcion para activar el sticky bit" >&3
-				if chmod +t "$ruta_directorio" 2>/dev/null; then
-					echo "Ahora el directorio $ruta_directorio tiene activado el sticky bit" >&3
-				else
-					echo "No se pudo activar el sticky bit del directorio $ruta_directorio" >&3
-				fi
-				;;
+			y|Y)
+			  if chmod +t "$ruta_directorio" 2>/dev/null; then
+				echo "[OK] La activacion fue concluida con exito." >&3
+			  else
+				echo "[CRITICO] La activacion no se dio con exito." >&3
+			  fi
+			  ;;
 			*)
-			 ;;
+			  echo "Operacion de activacion del sticky bit no realizada" >&3
+			  ;;
 		esac
 	fi
 }
 
-if (( BUSQUEDA == 0 && AUDITORIA == 0 && INTERACTIVIDAD == 0 )); then
-    BUSQUEDA=1
-fi
+busqueda_archivos_inseguros "$DIRECTORIO"
 
-if (( BUSQUEDA == 1 ));then
-	busqueda_archivos_inseguros "$DIRECTORIO_OBJETIVO"
-fi
-
-if (( AUDITORIA == 1 )); then
-	echo "Auditoria activada"
+if [[ "$AUDITORIA_DIRECTORIOS" == "SI" ]]; then
 	auditoria_de_directorios_criticos
 fi
 
-if (( INTERACTIVIDAD == 1 )); then
-	echo "Interaccion activada"
-	correcion_interactiva "$DIRECTORIO_INTERACTIVO"
+if [[ -n "$DIRECTORIO_CORR" ]]; then
+	correccion_interactiva "$DIRECTORIO_CORR"
 fi
 
 exec 3>&-
-echo "detector_permisos_inseguros.sh concluido correctamente. Vea el reporte en: $REPORTE"
+echo "Script finalizado con exito. Ver el reporte en $REPORTE"
+trap -- SIGTERM SIGINT SIGHUP

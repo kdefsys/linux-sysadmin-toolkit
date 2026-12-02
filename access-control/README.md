@@ -200,7 +200,7 @@ ________________________________________________________________________________
    SUID(4) + SGID(2) + Sticky(1).
    - Expansión de Parámetros (% y #): Al usar ${archivo%|*} y ${archivo##*|}, el script procesa los datos directamente en la memoria del shell. Esto es drásticamente más rápido que 
    invocar comandos externos como cut o awk dentro de un bucle que recorre miles de archivos.
-   - El uso de la opcion grep -F
+   - El uso de la opcion grep -Fm1
    - El uso de una funcion dentro de una susticion de procesos: mapfile -t files < <(escaneo "$DIRECTORIO").
 
 ___________________________________________________________________________________________________________________________________________________________________________________

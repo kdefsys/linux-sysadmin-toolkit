@@ -16,155 +16,203 @@ if [[ "$EUID" -ne 0 ]]; then
 fi
 
 function help {
-	echo "El script debe de ejecutarse asi: sudo ./quarantine_and_lockdown.sh -q <ruta_archivo> -u <nombre_usuario> -d <directorio> [-h]"
+	echo "El script debe de ejecutarse asi: sudo $0 -q <ruta_archivo> -u <nombre_usuario> -d <directorio> [-h]"
+	echo "DESCRIPCION: Permite ejecutar acciones inmediatas de repuesta ante incidentes en un servidor Linux mediante tres modulos"
+	echo "independientes: poner en cuarentena un archivo sospechoso, bloquear una cuenta de usuario comprometida y aplicar permisos"
+	echo "estandar de endurecimiento sobre un directorio"
 	echo "   -q : Para poner en cuarentena a ese archivo sospechoso"
 	echo "   -u : Bloquear al usuario comprometido"
 	echo "   -d : Sospecha de persistencia o alteracion de permisos en directorio criticos"
 	echo "   -h : Imprime esta guia"
 }
 
-CUARENTENA=0
-BLOQUEO=0
-PERSISTENCIA=0
+function salida {
+	echo "Salida de emergencia activada" >&2
+	trap -- SIGTERM SIGINT SIGHUP
+	exit 1
+}
+
+trap salida SIGTERM SIGINT SIGHUP
+CUARENTENA="NO"
+BLOQUEO="NO"
+ENDURECIMIENTO="NO"
 
 while getopts :q:u:d:h opt; do
 	case "$opt" in
 		q)
-		 ARCHIVO="$(realpath $OPTARG)"
-		 if [[ ! -f "$ARCHIVO" ]]; then
-			echo "El archivo no existe en el sistema" >&2
+		  RUTA_ARCHIVO="$OPTARG"
+		  if [[ ! -f "$RUTA_ARCHIVO" ]]; then
+			echo "El archivo ingresado no existe en el sistema. Saliendo del script" >&2
 			exit 1
-		 fi
-		 CUARENTENA=1
-		 ;;
+		  fi
+		  CUARENTENA="SI"
+		  ;;
 		u)
-		 USUARIO="$OPTARG"
-		 if ! getent passwd "$USUARIO" &>/dev/null; then
-		 	echo "El usuario no existe en el sistema" >&2
+		  NAME_USUARIO="$OPTARG"
+		  if ! getent passwd "$NAME_USUARIO" &>/dev/null; then
+			echo "El usuario ingresado no existe en la base de datos del sistema. Saliendo del script" >&2
 			exit 1
-		 fi
-		 BLOQUEO=1
-		 ;;
+		  fi
+		  BLOQUEO="SI"
+		  ;;
 		d)
-		 DIRECTORIO="$(realpath $OPTARG)"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
-			echo "El directorio no existe en el sistema" >&2
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
+			echo "El directorio ingresado no existe. Saliendo del script" >&2
 			exit 1
-		 fi
-		 PERSISTENCIA=1
-		 ;;
+		  fi
+		  ENDURECIMIENTO="SI"
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion ingresada invalida" >&2
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-if (( CUARENTENA == 1 )); then
-	if [[ -g "$ARCHIVO" ]]; then
-		ESPECIALES=1
-		echo "El archivo: $ARCHIVO tiene permiso especial SETGID activado"
-		echo "Procedemos a removerlo"
-		if chmod g-s "$ARCHIVO" 2>/dev/null; then
-			echo "[OK] Se lo removimos correctamente"
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+echo "============================================= QUARANTINE AND LOCKDOWN ======================================"
+echo "SCRIPT: quarantine_and_lockdown.sh"
+echo "FECHA: $FECHA"
+echo "HOSTNAME: $HOSTNAME"
+echo "USUARIO: ${SUDO_USER:-$USER}"
+echo "CUARENTENA: $CUARENTENA"
+echo "BLOQUEO: $BLOQUEO"
+echo "ENDURECIMIENTO: $ENDURECIMIENTO"
+echo "============================================================================================================"
+
+### ===================================================================================
+### 			MODULO DE CUARENTENA DE ARCHIVOS
+### ===================================================================================
+
+if [[ "$CUARENTENA" == "SI" ]]; then
+	error=0
+	RUTA_ARCHIVO="$(realpath "${RUTA_ARCHIVO}")"
+	if [[ -u "$RUTA_ARCHIVO" || -g "$RUTA_ARCHIVO" ]]; then
+		echo "El archivo $RUTA_ARCHIVO tiene permisos especiales"
+		echo "Procedemos a desactivarlos"
+		if chmod u-s,g-s "$RUTA_ARCHIVO" 2>/dev/null; then
+			echo "Los permisos especiales fueron desactivados con exito"
 		else
-			echo "[ERROR] No se le pudo remover" >&2
+			echo "Los permisos especiales no se pudieron desactivar con exito" >&2
+			error=1
 		fi
 	fi
-	if [[ -u "$ARCHIVO" ]]; then
-		ESPECIALES=1
-		echo "El archivo: $ARCHIVO tiene permiso especial SETUID activado"
-		echo "Procedemos a removerlo"
-		if chmod u-s "$ARCHIVO" 2>/dev/null; then
-			echo "[OK] Se lo removimos correctamente"
+	DIRECTORIO_CUARENTENA="/opt/quarantine/jaula"
+	if [[ ! -d "$DIRECTORIO_CUARENTENA" && "$error" -eq 0 ]]; then
+		echo "El directorio de cuarentena no existe. Procedemos a crearla"
+		if mkdir -p "$DIRECTORIO_CUARENTENA" 2>/dev/null; then
+			echo "Se creo correctamente el directorio de cuarentena"
 		else
-			echo "[ERROR] No se le pudo remover" >&2
+			echo "No se pudo crear correctamente el directorio de cuarentena" >&2
+			error=1
 		fi
 	fi
-	ERROR=0
-	JAULA="/opt/quarantine/jaula"
-	if [[ ! -d "$JAULA" ]]; then mkdir -p "$JAULA"; fi
-	if mv "$ARCHIVO" "$JAULA"; then
-		echo "[OK] El archivo $ARCHIVO fue movido correctamente a la ruta $JAULA"
-		ARCHIVO_NORMAL="$(basename $ARCHIVO)"
-	        RUTA_ACTUAL="${JAULA}/${ARCHIVO_NORMAL}"
-        	if chown root:root "$RUTA_ACTUAL" 2>/dev/null; then
-                        echo "[OK] El archivo $RUTA_ACTUAL es ahora propiedad de root:root"
-			if chmod 000 "$RUTA_ACTUAL" 2>/dev/null; then
-				echo "[OK] El archivo $RUTA_ACTUAL tiene permisos 000"
+	if [[ "$error" -eq 0 ]]; then
+		file="$(basename "$RUTA_ARCHIVO")"
+		if mv "$RUTA_ARCHIVO" "$DIRECTORIO_CUARENTENA" 2>/dev/null; then
+			echo "El archivo $RUTA_ARCHIVO fue movido con exito"
+			RUTA_ACTUAL="${DIRECTORIO_CUARENTENA}/${file}"
+			if chown root:root "${RUTA_ACTUAL}" 2>/dev/null; then
+				echo "Se cambiaron los dueños tanto de usuario como de grupo a root"
+				if chmod 000 "${RUTA_ACTUAL}" 2>/dev/null; then
+					echo "Se quitaron todos los permisos"
+				else
+					echo "No se pudo quitar los permisos" >&2
+					error=1
+				fi
 			else
-				echo "[ERROR] No se pudo cambiar los permisos de $RUTA_ACTUAL" >&2
-				ERROR=1
+				echo "No se cambiaron los dueños. Proceso interrumpido" >&2
+				error=1
 			fi
 		else
-			echo "[ERROR] El archivo $RUTA_ACTUAL no cambio de propietarios" >&2
-			ERROR=1
-                fi
-	else
-		echo "[ERROR] No se pudo mover el archivo $ARCHIVO a la ruta $JAULA" >&2
-		ERROR=1
+			echo "No se pudo mover el archivo $RUTA_ARCHIVO con exito" >&2
+			error=1
+		fi
 	fi
-	if (( ERROR == 0 ));then
-		echo "[OK] El proceso de poner al archivo $ARCHIVO en cuarentena, fue concluido con exito"
+	if [[ "$error" -eq 0 ]]; then
+		echo "Proceso de cuarentena al archivo $RUTA_ARCHIVO concluida con exito"
 	else
-		echo "[ERROR] Hubo errores al poner al archivo $ARCHIVO en cuarentena"
+		echo "Hubo algun fallo en el proceso de cuarentena para el archivo $RUTA_ARCHIVO verificar eso" >&2
 	fi
 fi
 
-if (( BLOQUEO == 1 )); then
-	echo "Vamos a bloquear al usuario $USUARIO"
-	ERROR=0
-	if usermod -L "$USUARIO" 2>/dev/null; then
-		echo "[OK] La contraseña del usuario $USUARIO ha sido bloqueada correctamente, para que no pueda iniciar sesion."
-		if usermod -s "/usr/sbin/nologin" "$USUARIO" 2>/dev/null; then
-			echo "[OK] El shell del usuario $USUARIO fue cambiado a /usr/sbin/nologin corectamente, para que no pueda ejecutar archivos."
-			if usermod -e now "$USUARIO" 2>/dev/null; then
-				echo "[OK] La cuenta del usuario $USUARIO fue expirada correctamente."
+### ===========================================================================
+###		MODULO DE BLOQUEO DE CUENTAS DE USUARIO
+### ===========================================================================
+
+if [[ "$BLOQUEO" == "SI" ]]; then
+	echo "========================================================================="
+	echo "PROCESO DE BLOQUEO DE CUENTAS DE USUARIO"
+	echo "========================================================================="
+	error=0
+	if usermod -L "$NAME_USUARIO" 2>/dev/null; then
+		echo "Se bloqueo la contrasenia del usuario $NAME_USUARIO"
+		if usermod -s "/usr/sbin/nologin" "$NAME_USUARIO" 2>/dev/null; then
+			echo "Se cambio a un shell que no pueda iniciar sesion"
+			if usermod -e now "$NAME_USUARIO" 2>/dev/null; then
+				echo "El usuario fue expirado del sistema de archivo"
 			else
-				echo "[ERROR] La cuenta del usuario $USUARIO no fue expirada correctamente." >&2
-				ERROR=1
+				echo "No se pudo expirar el usuario. Proceso interrumpido" >&2
+				error=1
 			fi
 		else
-			echo "[ERROR] No se pudo cambiar el shell del usuario $USUARIO" >&2
-			ERROR=1
+			echo "No se pudo cambiar a un shell que no pueda iniciar sesion. Proceso interrumpido" >&2
+			error=1
 		fi
 	else
-		echo "[ERROR] La contraseña del usuario $USUARIO no se pudo bloquear correctamente" >&2
-		ERROR=1
+		echo "No se pudo bloquear la contrasenia del usuario. Proceso interrumpido" >&2
+		error=1
 	fi
-	if (( ERROR == 0 ));then
-                echo "[OK] El proceso de bloquear al usuario $USUARIO fue concluido con exito"
-        else
-                echo "[ERROR] Hubo errores al bloquear al usuario $USUARIO" >&2
-        fi
+	if (( error == 0 )); then
+		echo "Proceso de bloqueo de cuenta del usuario $NAME_USUARIO conlcuyo con exito"
+	fi
 fi
 
-if (( PERSISTENCIA == 1 )); then
-	ERROR=0
-	echo "Aplicamos de forma recursiva una politica de permisos estandar de hardening sobre el arbol de archivos del directorio $DIRECTORIO"
-	if find "$DIRECTORIO" -type d -exec chmod 755 {} + 2>/dev/null; then
-		echo "[OK] Se aplico correctamente los permisos 755 a los subdirectorios del directorio $DIRECTORIO"
-		if find "$DIRECTORIO" -type f -exec chmod 644 {} + 2>/dev/null; then
-			echo "[OK] Se aplico correctamente los permisos 644 a los archivos del directorio $DIRECTORIO"
+### =============================================================================
+### 		MODULO DE ENDURECIMIENTO (HARDENING) DE DIRECTORIO
+### =============================================================================
+
+if [[ "$ENDURECIMIENTO" == "SI" ]]; then
+	echo "============================================================================"
+	echo "ENDURECIMIENTO (HARDENING) DEL DIRECTORIO"
+	echo "============================================================================"
+	DIRECTORIO="$(realpath "${DIRECTORIO}")"
+	mapfile -t contenidos < <(find "$DIRECTORIO" \( -type f -o -type d \))
+	CANTIDAD="${#contenidos[@]}"
+	if (( CANTIDAD == 0 )); then
+		echo "No tiene subdirectorios ni archivos regulares el directorio $DIRECTORIO"
+	else
+		error=0
+		for contenido in "${contenidos[@]}"; do
+			if [[ -f "$contenido" ]]; then
+				if chmod 644 "$contenido" 2>/dev/null; then
+					echo "Se cambio los permisos del archivo regular $contenido a 644 con exito"
+				else
+					echo "No se pudo cambiar los permisos al archivo regular $contenido" >&2
+					error=1
+				fi
+			else
+				if chmod 755 "$contenido" 2>/dev/null; then
+					echo "Se cambio los permisos del directorio $contenido a 755 con exito"
+				else
+					echo "No se pudo cambiar los permisos del directorio $contenido" >&2
+					error=1
+				fi
+			fi
+		done
+		if (( error == 0 )); then
+			echo "El proceso de Hardening al directorio $DIRECTORIO fue concluido con exito"
 		else
-			echo "[ERROR] No se pudo aplicar correctamente los permisos 644 a los archivos" >&2
-			ERROR=1
+			echo "No se pudo completar el proceso de Hardening al directorio $DIRECTORIO" >&2
 		fi
-	else
-		echo "[ERROR] No se pudo aplicar correctamente los permisos a los subdirectorios del directorio $DIRECTORIO" >&2
-		ERROR=1
-	fi
-	if (( ERROR == 0 )); then
-		echo "[OK] El proceso de handening del directorio $DIRECTORIO fue concluido con exito"
-	else
-		echo "[ERROR] Hubo errores en el proceso de handening" >&2
 	fi
 fi
 
-echo "quarantine_and_lockdown.sh Concluido con exito"
-
+echo "Script concluido con exito"
+trap -- SIGTERM SIGINT SIGHUP

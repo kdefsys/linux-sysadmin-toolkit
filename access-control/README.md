@@ -165,8 +165,9 @@ ________________________________________________________________________________
    - Chequeo de shell y home: [ ! -e "$shell" ] → shell inexistente [ ! -d "$home" ] → home inexistente
    - Identifica configuraciones sospechosas o inconsistentes en usuarios.
    - Logs con timestamp: usuarios_privilegios_YYYY-MM-DD_HH-MM-SS.log permite mantener historial de auditorías y revisiones periódicas.
-   - regex [[ "$5" =~ "^(!|\*) ]]
-   - El uso de IFS=":" read -r name _ UID _ _ home shell para leer en bucle
+   - regex [[ "$5" =~ ^(!|\*) ]]
+   - El uso de IFS=":" read -r name _ UID _ _ directorio_personal shell para leer en bucle
+   - Uso de while ...; do .... done < /etc/passwd: La redireccion de entrada
 
 ___________________________________________________________________________________________________________________________________________________________________________
 

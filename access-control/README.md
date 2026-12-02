@@ -103,6 +103,7 @@ ________________________________________________________________________________
 
    Ejemplo de ejecución:
 
+   ```
    Detectar archivos world-writable en /home:
 
    ./detector_permisos_inseguros.sh -d /home
@@ -114,16 +115,19 @@ ________________________________________________________________________________
    Aplicar sticky bit a /tmp si falta:
 
    ./detector_permisos_inseguros.sh -f /tmp
+   ```
 
    Curiosidad Técnica:
    - find "$DIR" -type f -perm -o=rw Busca archivos que son world-readable y world-writable, indicando riesgos de acceso externo.
    - Sticky bit (-k) El script usa [ -k "$directorio" ] para detectar si un directorio compartido solo permite que el propietario de un archivo lo borre, 
    evitando que otros usuarios eliminen archivos ajenos.
-   - stat -c "%n|%a|%U|%u|%G|%F": Obtiene información completa de cada archivo, incluyendo permisos legibles, propietario, UID, GID y tipo de archivo.
+   - stat -c "%a|%U|%G|%n": Obtiene información completa de cada archivo, incluyendo permisos legibles, propietario, UID, GID y tipo de archivo.
    - Logs con timestamp Cada ejecución genera un archivo único: detector_YYYY-MM-DD_HH-MM-SS.log, facilitando auditorías periódicas sin sobrescribir resultados previos.
    - getopts :d:cf:h : Implementa un analizador de opciones robusto. Los dos puntos iniciales activan el "modo silencioso", permitiendo al desarrollador capturar errores
    de argumentos faltantes de forma personalizada.
    - Optimización con mapfile y stat.
+   - Uso de la programacion modular
+   - Activacion del sticky bit con chmod +t "$DIRECTORIO_CORR"
 
 ______________________________________________________________________________________________________________
 

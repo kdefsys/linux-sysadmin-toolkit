@@ -18,60 +18,92 @@ fi
 
 function help {
 	echo "El script debe de ejectuarse de esta forma: sudo ./auditor_de_integridad.sh -g -d <directorio_examinar> [-h]"
+	echo "DESCRIPCION: Permite generar o actualizar una linea base de archivos con permisos especiales y verificar un directorio"
+	echo "objetivo contra dicha linea base para detectar alteraciones o apariciones no registradas, guardando el resultado en un"
+	echo "registro con marca de tiempo"
 	echo "   -d : Directorio a eximnar."
 	echo "   -g : Bandera que hace el escaneo y genera una base de datos en permitidos.db"
 	echo "   -h : Imprime esta guia"
 }
-DIRECTORIO=""
-ESCANEO=0
-BASE_DATOS="permitidos.db"
 
-while getopts :d:gh opt; do
+DIRECTORIO="$(pwd)"
+ESCANEO="NO"
+HAY_DIR="NO"
+
+while getopts :gd:h opt; do
 	case "$opt" in
 		d)
-		 DIRECTORIO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
-			echo "El directorio ingresado no existe. Saliendo del script" >&2
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
+			echo "Directorio ingresado no valido. Saliendo del script" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  HAY_DIR="SI"
+		  ;;
 		g)
-		 ESCANEO=1
-		 ;;
+		  ESCANEO="SI"
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion ingresada invalida"
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-function escaneo {
-	local directorio="$1"
-	find "$directorio" -type f -perm /7000 -exec stat -c "%n|%a" {} + 2>/dev/null
+function salida {
+	exec 3>&- 2>/dev/null || true
+	echo "Salida de emergencia activada" >&2
+	trap -- SIGTERM SIGINT SIGHUP
+	exit 1
 }
 
-if (( ESCANEO == 1 )); then
-	echo "Se activo la opcion de generacion/actualizacion de la base de datos"
-	if [[ -f "${BASE_DATOS}" ]]; then
+function escaneo {
+	local directorio="$1"
+	find "$directorio" -xdev -type f -perm /7000 -exec stat -c '%a|%n' {} \; 2>/dev/null
+}
+
+DIRECTORIO="$(realpath "$DIRECTORIO")"
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+REPORTE="integridad_permisos_${FECHA}.log"
+BASE_DATOS="permitidos.db"
+>"$REPORTE"
+exec 3>>"$REPORTE"
+trap salida SIGTERM SIGINT SIGHUP
+
+echo "=============================================== AUITOR DE INTEGRIDAD ===========================================" >&3
+echo "SCRIPT: auditor_de_integridad.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: ${SUDO_USER:-$USER}" >&3
+echo "DIRECTORIO OBJETIVO: $DIRECTORIO" >&3
+echo "ESCANEO: $ESCANEO" >&3
+echo "FECHA: $FECHA" >&3
+echo "================================================================================================================" >&3
+
+### =========================================================================================
+### 			GENERACION Y ACTUALIZACION DE LA LINEA BASE
+### =========================================================================================
+
+if [[ "$ESCANEO" == "SI" ]]; then
+	if [[ -f "$BASE_DATOS" ]]; then
 		echo "El archivo permitidos.db existe"
-		read -n1 -p "Desea Reemplazarlo? (s|n): " op
+		read -n1 -p "Desea reemplazarlo? (y|n): " op
 		echo ""
 		case "$op" in
-			s|S)
-				echo "Procedemos a reemplazar el contenido"
-				if escaneo "/" > "$BASE_DATOS"; then
-					echo "[OK] El archivo permitidos.db fue reemplazado correctamente"
-				else
-					echo "[ERROR] El archivo permitidos.db no pudo ser reemplazado correctamente" >&2
-				fi
-				;;
+			y|Y)
+			  echo "Procedemos a reemplazarlo"
+			  if escaneo "/" > "$BASE_DATOS"; then
+				echo "[OK] El archivo permitidos.db fue reemplazado correctamente"
+			  else
+				echo "[ERROR] El archivo permitidos.db no fue reemplazado correctamente" >&2
+			  fi
+			  ;;
 			*)
-				;;
+			  ;;
 		esac
 	else
 		echo "El archivo permitidos.db no existe. Procedemos a crearlo"
@@ -84,39 +116,39 @@ if (( ESCANEO == 1 )); then
 	echo "Termino la opcion de generacion/actualizacion correctamente"
 fi
 
-if [[ -n "$DIRECTORIO" ]]; then
+### =========================================================================================
+### 			VERIFICACION DE INTEGRIDAD Y REPORTE
+### =========================================================================================
+
+if [[ "$HAY_DIR" == "SI" ]]; then
+	echo "VERIFICACION DE INTEGRIDAD EN EL DIRECTORIO COMPARADO CON LA BASE DE DATOS" >&3
+	echo "==========================================================================" >&3
+
 	if [[ ! -f "$BASE_DATOS" ]]; then
-		echo "[ERROR] La base de datos $BASE_DATOS no existe. Ejecuta primero la opcion -g." >&2
+		echo "No se puede realizar esta accion porque no existe una base de datos" >&2
+		echo "Para crearla, active la bandera -g" >&2
+		exec 3>&-
+		trap -- SIGTERM SIGINT SIGHUP
 		exit 1
 	fi
-	FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
-	REPORTE="integridad_permisos_${FECHA}.log"
-	exec 3>>"$REPORTE"
-
-	echo "Examinando el directorio $DIRECTORIO..."
-	echo "=====================================================================================" >&3
-	echo "Vamos a examinar todos los archivos con permisos especiales del directorio $DIRECTORIO" >&3
-	echo "=====================================================================================" >&3
-
-	mapfile -t files < <(escaneo "$DIRECTORIO")
-	for linea in "${files[@]}"; do
-		archivo_directorio="${linea%|*}"
-		permisos_directorio="${linea##*|}"
-		echo "Vamos a examinar el archivo $archivo_directorio" >&3
-		registro_base=$(grep -F "${archivo_directorio}|" "${BASE_DATOS}" 2>/dev/null)
-
-		if [[ -n "$registro_base" ]]; then
-			permisos_base="${registro_base##*|}"
-			if [[ "$permisos_directorio" == "$permisos_base" ]]; then
-                		echo "[INTEGRO] LA RUTA EXISTE Y SUS PERMISOS OCTALES NO HAN CAMBIADO" >&3
-            		else
-                		echo "[PELIGRO-PERMISOS MODIFICADOS] LA RUTA EXISTE PERO SUS PERMISOS OCTALES HAN CAMBIADO" >&3
-            		fi
+	mapfile -t files_directorio < <(escaneo "$DIRECTORIO")
+	for linea in "${files_directorio[@]}"; do
+		ruta="${linea##*|}"
+		permisos="${linea%%|*}"
+		LINEA="$(grep -Fm1 "|${ruta}" "${BASE_DATOS}")"
+		if [[ -n "$LINEA" ]]; then
+			permisos_antes="${LINEA%%|*}"
+			if [[ "$permisos_antes" == "$permisos" ]]; then
+				echo "[OK] El archivo $ruta si esta en la base de datos permitidos.db y tiene los mismos permisos" >&3
+			else
+				echo "[ALERTA] El archivo $ruta si esta en la base de datos permitidos.db pero cambio en permisos" >&3
+			fi
 		else
-			echo "[ALERTA - BINARIO NUEVO O DESCONOCIDO] EL ARCHIVO NO FIGURA EN LA BASE DE DATOS" >&3
+			echo "[ALERTA] El archivo $ruta no se encuentra en la base de datos permitidos.db" >&3
 		fi
 	done
-
-	exec 3>&-
-	echo "Escaneo del directorio $DIRECTORIO terminado. Ver el reporte en $REPORTE"
 fi
+
+exec 3>&-
+echo "Escript finalizado con exito. Ver el reporte en $REPORTE"
+trap -- SIGTERM SIGINT SIGHUP

@@ -316,6 +316,7 @@ ________________________________________________________________________________
    	   La bandera -d (Default) define una regla de ACL predeterminada únicamente a nivel de carpeta. Esto funciona como una "plantilla de herencia": cualquier nuevo archivo o
    	   subdirectorio que un usuario cree dentro de esa carpeta en el futuro heredará automáticamente la regla u:usuario:r-x, evitando que el administrador tenga que reejecutar
    	   el script cada vez que se agreguen archivos.
+	3. Eliminar esos permisos ACLs con setfacl -x u:"$USUARIO" 2>/dev/null
 
 _____________________________________________________________________________________________________________________________________________________________________________________
 

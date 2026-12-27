@@ -58,9 +58,10 @@ _____________________________________________________________________________
    - Lógica en gawk: Se utiliza un arreglo asociativo (arreglo[$2]++) dentro de gawk para agrupar y contar zombies por su PPID en una sola pasada, lo cual es extremadamente 
    eficiente en sistemas con miles de procesos.
    - ps -eo ... --no-headers: El uso de --no-headers es vital en scripts para evitar que el encabezado de las columnas (PID, PPID...) sea interpretado como un proceso real.
-   - El uso de esta parte: gawk 'BEGIN{OFS="|"} $4~"^Z"{ $6=""; for(i=6; i<=NF; i++) $6 = $6 (i==6 ? "" : " ") $i; print $1, $2, $3, $4, $5, $6}' para controlar los cmds con espacios
+   - El uso de esta parte: gawk 'BEGIN{OFS="|"} $4~"^Z"{ r=""; for(i=6;i<=NF;i++) r = r (i==6 ? "" : r " ") $i; print $1, $2, $3, $4, $5, r}' para controlar los cmds con espacios
    y si el ps no arroja nada.	 
-   - Si se puede usar el redireccionamiento dentro del gawk
+   - Si se puede usar el redireccionamiento dentro del gawk, pero el registro debe de entrar como una variable
+   - gawk solo permite print y printf, no echo
 _______________________________________________________________________________________________________________________________________________________________________________
 
 ## **auditoria_procesos_largos.sh**

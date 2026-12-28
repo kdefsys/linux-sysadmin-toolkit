@@ -1,102 +1,107 @@
 #!/bin/bash
 ### Nombre: auditoria_procesos_largos.sh
 ### Autor: kdefsys
-### Descripcion: En la administración de servidores Linux, los procesos que permanecen activos en ejecución o en espera durante demasiado tiempo pueden representar fugas de recursos,
-### tareas colgadas o consumidores excesivos de CPU/Memoria. Sin embargo, no todos los procesos duraderos son un problema: el kernel del sistema mantiene hilos internos (kernel threads)
-### y servicios esenciales que operan de forma continua. Por ello, es necesario auditar el sistema filtrando esos hilos del kernel y monitorear únicamente los procesos de usuario/aplicación
-### que superen un tiempo límite configurado.
-### Este script inspecciona la tabla de procesos activos, identifica aquellos procesos que llevan ejecutandose mas de un tiempo determinado (convertido a minutos), aplica filtros para
-### descartar procesos del kernel y el propio script de auditoria, y genera un reporte detallado clasificando el nivel de severidad del servidor.
+### Descripcion: En servidores Linux, los procesos que permanecen mucho tiempo en ejecucion o espera pueden indicar fugas de recursos,
+### bloqueos o consumo sostenido de CPU/memoria. Sin embargo, los hilos internos del kernel y tareas legitimas de corta duracion no deben
+### contaminar el analisis operativo
 ### Uso: ./auditoria_procesos_largos.sh -d <directorio_log> -m <tiempo_maximo> -c <limite_tolerancia> [-h]
 
 function help {
-	echo "El script debe de ejecutarse asi: ./auditoria_procesos_largos.sh -d <directorio_log> -m <tiempo_maximo> -s <limite_tolerancia> [-h]"
-	echo "   -d : Directorio donde se guardara el archivo de reporte. Si no se introduce se asume que es el directorio actual de trabajo"
-	echo "   -m : Tiempo maximo permitido en minutos."
-	echo "   -c : Limite de tolerancia (cantidad maxima de procesos largos tolerables antes de pasar a un estado de alerta critica"
+	echo "El script se debe de ejecutar asi: $0 -d <directorio_log> -m <tiempo_maximo> -c <limite_tolerancia> [-h]"
+	echo "   -d : Ruta donde se guardara el reporte. Si no se omite o no se especifica, debe utilizarse el directorio actual"
+	echo "   -m : Tiempo maximo en minutos (obligatorio)"
+	echo "   -c : Cantidad maxima de procesos largos tolerables antes de escalar a alerta operativa (obligatorio)"
 	echo "   -h : Imprime esta guia"
 }
 
+function salida {
+	exec 3>&- 2>/dev/null || true
+	echo "Salida de emergencia activada" >&2
+	trap -- SIGTERM SIGINT SIGHUP
+	exit 1
+}
+
 DIRECTORIO="$(pwd)"
-TIEMPO=""
-LIMITE=""
+TIEMPO_MAXIMO=""
+TOLERANCIA=""
 
 while getopts :d:m:c:h opt; do
 	case "$opt" in
 		d)
-		 DIRECTORIO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
-			echo "El directorio ingresado no existe. Saliendo del script..." >&2
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
+			echo "El directorio ingresado no existe. Saliendo del script" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  ;;
 		m)
-		 TIEMPO="$OPTARG"
-		 if ! [[ "$TIEMPO" =~ ^[0-9]+$ ]]; then
-			echo "El tiempo introducido no es un entero" >&2
+		  TIEMPO_MAXIMO="$OPTARG"
+		  if ! [[ "$TIEMPO_MAXIMO" =~ ^[0-9]+$ ]]; then
+			echo "El valor ingresado como tiempo maximo no es un numero" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  ;;
 		c)
-		 LIMITE="$OPTARG"
-		 if ! [[ "$LIMITE" =~ ^[0-9]+$ ]]; then
-			echo "El limite introducido no es un entero" >&2
+		  TOLERANCIA="$OPTARG"
+		  if ! [[ "$TOLERANCIA" =~ ^[0-9]+$ ]]; then
+			echo "El valor ingresado como tolerancia no es un numero" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion ingresada invalida" >&2
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-if [[ -n "$TIEMPO" && -n "$LIMITE" ]]; then
-	FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
-	REPORTE="${DIRECTORIO}/reporteprocesoslargos_${HOSTNAME}_${FECHA}.log"
-	exec 3>>"$REPORTE"
-	echo "=========================================================== REPORTE DE PROCESOS LARGOS ====================================================" >&3
-	echo "ESTE REPORTE ES EL RESULTADO DEL SCRIPT: auditoria_procesos_largos.sh">&3
-	echo "HOST: ${HOSTNAME}" >&3
-	echo "TIEMPO LIMITE: $(( TIEMPO * 60 ))" >&3
-	echo "LIMITE DE CANTIDAD: $LIMITE" >&3
-	echo "===========================================================================================================================================" >&3
-	TIEMPO=$(( TIEMPO * 60 ))
-	SCRIPT="$(basename "$0")"
-
-	mapfile -t procesos_largos < <(ps -eo pid,ppid,uid,etimes,start,pcpu,pmem,stat,cmd --no-headers \
-		| gawk -v t="$TIEMPO" -v script="$SCRIPT" 'BEGIN{OFS="|"} $8~/^(S|R|D)/ && $4>t && $9!~/^\[.*\]/ && $0!~script{ $9=""; for(i=9; i<=NF; i++) $9 = $9 (i==9 ? "" : " ") $i; print $1, $2, $3, $4, $5, $6, $7, $8, $9}')
-
-	CANTIDAD="${#procesos_largos[@]}"
-	if [[ "$CANTIDAD" -eq 1 && -z "${procesos_largos[0]}" ]]; then
-		CANTIDAD=0
-	fi
-	if (( CANTIDAD == 0 )); then
-		echo "No se encontraron procesos largos con esas caracteristicas" >&3
-	else
-		echo "Se encontraron $CANTIDAD procesos largos con esas caracteristicas" >&3
-		echo "Estos son: " >&3
-		echo -e "PID\t\tPPID\t\tUID\t\tTIME\t\tSTART\t\tPCPU\t\tPMEM\t\tSTAT\t\tCMD\n" >&3
-		printf "%s\n" "${procesos_largos[@]}" | gawk -F "|" 'BEGIN{OFS="\t"}{print $1, $2, $3, $4, $5, $6, $7, $8, $9}' >&3
-	fi
-	echo "========================================================== LEYENDA =================================================================" >&3
-	echo "====================================================================================================================================" >&3
-
-	if (( CANTIDAD == 0 )); then
-		echo "ESTADO GENERAL DEL SISTEMA: OK" >&3
-	elif (( CANTIDAD <= LIMITE ));then
-		echo "ESTADO GENERAL DEL SISTEMA: OBSERVACION" >&3
-	else
-		echo "ESTADO GENERAL DEL SISTEMA: ALERTA OPERATIVA" >&3
-	fi
-
-	exec 3>&-
-	echo "auditoria_procesos_largos.sh concluyo con exito. Ver el reporte en: $REPORTE"
-else
-	echo "No se puede ejecutar el script porque no tiene los dos argumentos obligatorios que son el tiempo y el limite." >&2
+if [[ -z "$TOLERANCIA" || -z "$TIEMPO_MAXIMO" ]]; then
+	echo "No hay los argumentos necesarios para empezar a ejecutar el script. Saliendo del script" >&2
+	exit 1
 fi
+
+trap salida SIGTERM SIGINT SIGHUP
+TIEMPO_MAXIMO=$(( TIEMPO_MAXIMO * 60 ))
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+REPORTE="${DIRECTORIO}/reporte_procesos_largos_${HOSTNAME}_${FECHA}.log"
+>"$REPORTE"
+exec 3>>"$REPORTE"
+echo "============================================= REPORTE DE PROCESOS LARGOS ===========================================" >&3
+echo "SCRIPT: auditoria_procesos_largos.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: $USER" >&3
+echo "FECHA: $FECHA" >&3
+echo "TIEMPO MAXIMO: $TIEMPO_MAXIMO segundos" >&3
+echo "TOLERANCIA: $TOLERANCIA" >&3
+echo "====================================================================================================================" >&3
+
+SCRIPT="$(basename "$0")"
+
+mapfile -t procesos < <(ps -eo pid,ppid,uid,etimes,start,pcpu,pmem,stat,cmd --no-header \
+	| gawk -v lim="$TIEMPO_MAXIMO" -v script="$SCRIPT" 'BEGIN{OFS="\t"} $8~/^(R|S|D)/ && $4 > lim && $9!~/^\[.*\]$/ && $0!~script{
+		rt="";for(i=9;i<=NF;++i) rt=(i==9 ? "" : rt " ") $i;
+		print $1, $2, $3, $4, $5, $6, $7, $8, rt
+	}')
+CANTIDAD="${#procesos[@]}"
+if (( CANTIDAD == 0 )); then
+	echo "[OK] No hay procesos con esas condiciones de tiempo maximo de ejecucion o de espera" >&3
+else
+	echo "Los procesos con esas condiciones de tiempo maximo de ejecucion y de espera son: " >&3
+	echo -e "PID\t\tPPID\t\tUID\t\tTIEMPO\t\tCOMIENZO\t\tCPU\t\tMEM\t\tESTADO\t\tCOMANDO\n" >&3
+	printf "%s\n" "${procesos[@]}" >&3
+	echo "===================================================================================================================" >&3
+	echo "Se encontraron $CANTIDAD procesos largos" >&3
+	if (( CANTIDAD <= TOLERANCIA )); then
+		echo "[OBSERVACION]" >&3
+	else
+		echo "[ALERTA OPERATIVA]" >&3
+	fi
+fi
+
+exec 3>&-
+echo "Script finalizado con exito. Ver el reporte en $REPORTE"

@@ -15,6 +15,9 @@
 
 function help {
 	echo "El script se debe de ejecutar: ./anti_mutation_watchdog.sh -d <directorio_a_vigilar> -u <limite_de_archivos_modificados> -f <ruta_archivo_configuracion_lista_blanca> [-h]"
+	echo "Descripcion: Opera como un monitor continuo de defensa (blue team) en tiempo real, detectando procesos con ejecucion anomala"
+	echo "o binarios eliminados, correlacionando rafagas de modificacion en un directorio critico con procesos que mantengan descriptores"
+	echo "abiertos, aplicando contencion inmediata mediante suspension y registrando evidencia forense en formaro JSON valido"
 	echo "   -d : Directorio critico a vigilar contra rafagas de mutacion."
 	echo "   -u : Limite de archivos modificados (umbral de tolerancia) en la ventana de tiempo evaluada."
 	echo "   -f : Ruta del archivo de configuracion (Lista Blanca de procesos/PIDs permitidos)."
@@ -22,51 +25,57 @@ function help {
 }
 
 LOG_JSON="ids_forensic_alerta.json"
+DIRECTORIO=""
+LIMITE=""
+LISTA_BLANCA=""
 
 while getopts :d:u:f:h opt; do
 	case "$opt" in
 		d)
-		 DIRECTORIO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
 			echo "El directorio ingresado no existe. Saliendo del script" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  ;;
 		u)
-		 LIMITE="$OPTARG"
-		 ;;
-		f)
-		 LISTA_BLANCA="$OPTARG"
-		 if [[ ! -f "$LISTA_BLANCA" ]]; then
-			echo "La ruta de la lista blanca no existe. Saliendo del script" >&2
+		  LIMITE="$OPTARG"
+		  if ! [[ "$LIMITE" =~ ^[0-9]+$ ]]; then
+			echo "El valor ingresado como limite de archivos modificados no es un numreo" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  ;;
+		f)
+		  LISTA_BLANCA="$OPTARG"
+		  if [[ ! -f "$LISTA_BLANCA" ]]; then
+			echo "La ruta del archivo equivalente a la lista blanca no existe. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion ingresada invalida"
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-if [[ -z "$DIRECTORIO" || -z "$LIMITE" || -z "$LISTA_BLANCA" ]]; then
-	echo "Error: Faltan argumentos obligatorios." >&2
-	help
+if [[ -z "$DIRECTORIO" || -z "$LISTA_BLANCA" || -z "$LIMITE" ]]; then
+	echo "Parametros obligatorios insuficientes. Saliendo del script" >&2
 	exit 1
 fi
 
 function verificacion_lista_blanca {
-	local pid=$1
+	local pid="$1"
 	local comando=""
 
 	if [[ -f "/proc/$pid/comm" ]]; then comando="$(cat /proc/$pid/comm)"; fi
 
-	if grep -qxE "($pid|$comando)" "$LISTA_BLANCA"; then
+	if grep -qxE "($pid|$comando)" "$LISTA_BLANCA" 2>/dev/null; then
 		return 0
 	fi
 	return 1
@@ -102,34 +111,32 @@ function generar_json_reporte {
 
 }
 
-function congelar_procesos {
-	local pid=$1
-	local ppid=$2
+### ========================================================================================================
+###			BUCLE PRINCIPAL DE AUDITORIA (MONITOREO EN TIEMPO REAL)
+### ========================================================================================================
 
-	echo "[-] [CONTENCION] Enviando SIGSTOP al PID agresor: $pid"
-	kill -STOP "$pid" 2>/dev/null
-
-	if [[ "$ppid" -gt 1 ]]; then
-		echo "[-] [CONTENCION] Enviando SIGSTOP al PPID (Padre watchdog): $ppid"
-		kill -STOP "$ppid" 2>/dev/null
-	fi
-
-}
-
-# =============================================================================================================
-# BUCLE PRINCIPAL DE AUDITORIA (MONITOREO EN TIEMPO REAL)
-# =============================================================================================================
-
-echo "========================================================================================================="
+echo "====================================================================================================="
 echo "		INICIANDO GUARDIAN ANTIRANSOMWARE Y MONITOR DE MUTACION DE PROCESOS"
-echo "========================================================================================================="
+echo "====================================================================================================="
 echo "[+] Vigilando zona critica: $DIRECTORIO"
 echo "[+] Umbral de tolerancia: $LIMITE archivos en 5 segundos"
-echo "========================================================================================================="
+echo "====================================================================================================="
 
 if [[ ! -s "$LOG_JSON" ]]; then
 	echo "[" > "$LOG_JSON"
 fi
+
+function congelar_procesos {
+	local pid="$1"
+	local ppid="$2"
+
+	echo "[-] [CONTENCION] Enviando SIGSTOP al PID agresor: $pid"
+	kill -STOP "$pid" 2>/dev/null
+	if [[ "$ppid" -gt 1 ]]; then
+		echo "[-] [CONTENCION] Enviando SIGSTOP al PPID: $ppid"
+		kill -STOP "$ppid" 2>/dev/null
+	fi
+}
 
 cerrar_json_valido() {
 	echo -e "\n[-] Deteniendo el guardian de procesos..."
@@ -141,13 +148,14 @@ cerrar_json_valido() {
 	exit 0
 }
 
-trap cerrar_json_valido SIGINT SIGTERM
+trap cerrar_json_valido SIGINT SIGTERM SIGHUP
 
 while true; do
 	FECHA_INICIO=$(date '+%Y-%m-%d %H:%M:%S')
-	# ---------------------------------------------------------------------------------------------
-	# REGLA 1: DETECCION DE BINARIOS ENMASCARADOS / ELIMINADOS EN TODO EL SISTEMA
-	# ---------------------------------------------------------------------------------------------
+	proceso_script="$$"
+	### ==================================================================
+	### REGLA 01: ANOMALIAS DE BINARIO EN MEMORIA
+	### ==================================================================
 	for proc_dir in /proc/[0-9]*/; do
 		PID=$(basename "$proc_dir")
 		if [[ "$PID" -eq "$$" ]]; then continue; fi
@@ -172,11 +180,9 @@ while true; do
 			fi
 		fi
 	done
-	# -----------------------------------------------------------------------------------------------
-	# REGLA 2: CORRELACION DE EVENTOS (EFECTO RANSOWARE EN LA RUTA CRITICA)
-	# -----------------------------------------------------------------------------------------------
-	# Buscamos archivos modificados en los ultimos 5 segundos en el directorio critico
-
+	### ======================================================================
+	### REGLA 02: CORRELACION DE EVENTOS (EFECTO RANSOWARE EN LA RUTA CRITICA)
+	### ======================================================================
 	ARCHIVOS_MODIFICADOS=$(find "$DIRECTORIO" -type f -mmin -0.083 2>/dev/null)
 	CANTIDAD_MODIFICADOS=$(echo -n "$ARCHIVOS_MODIFICADOS" | grep -c '^')
 

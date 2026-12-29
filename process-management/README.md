@@ -284,6 +284,8 @@ ________________________________________________________________________________
 
    Curiosidades Técnicas:
    - Usamos la opcion en la lista llamada nlwp: Para saber cuantos hilos acciona ese proceso en particular
-   - La opcion -w en grep, para que sea la palabra exacta y no .*patron.*
+   - Sabemos que la opcion -m en ps nos muestra los procesos por hilos
+   - Uso de las opciones -qxE en grep
+   - uso de [[ -r ... ]]: Para saber si el archivo tiene permiso de lectura, osea si es leible por el usuario efectivo del script
 
 _____________________________________________________________________________________________________________________________________________________________________________________

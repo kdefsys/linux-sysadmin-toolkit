@@ -11,31 +11,33 @@
 ### Desarrollar un script en Bash de monitoreo continuo que inspeccione la tabla de procesos del sistema enfocándose en la cantidad de hilos activos por proceso, valide contra un
 ### umbral de tolerancia configurable, descarte hilos del kernel y procesos protegidos mediante una lista blanca, y registre un reporte de auditoría detallado con clasificaciones de
 ### severidad.
-### Uso: sudo ./thread_leak_watchdog.sh -t <umbral_maximo_hilos> -d <directorio_salida> -f <ruta_lista_blanca> [-h]
-
-function help {
-	echo "El script debe de ejecutarse asi: sudo ./thread_leak_watchdog.sh -t <umbral_maximo_hilos> -d <directorio_salida> -f <ruta_lista_blanca> [-h]"
-	echo "   -t : Umbral maximo de hilos permitidos por proceso (numero entero)."
-	echo "   -d : Directorio de salida donde se guardara el archivo de reporte de auditoria. Si no se indica, se asume el directorio actual"
-	echo "   -f : Ruta del archivo de lista blanca de procesos o PIDs exentos de la auditoria"
-	echo "   -h : Imprime esta guia"
-}
+### Uso: sudo ./thread_leak_watchdog.sh -t <umbral_maximo_hilos> [-d <directorio_salida>] -f <ruta_lista_blanca> [-h]
 
 if [[ "$EUID" -ne 0 ]]; then
-	echo "El script debe de ejecutarse con permisos sudo" >&2
+	echo "El script debe de ejecutarse si o si con permisos de superusuario (sudo)." >&2
 	exit 1
 fi
 
+function help {
+	echo "El script debe de ejecutarse asi: sudo $0 -t <umbral_maximo_hilos> -d <directorio_salida> -f <ruta_lista_blanca> [-h]"
+	echo "DESCRIPCION: Vigila de forma continua la cantidada de hilos (NLWP) por proceso, excluye hilos del kernel, el propio monitor"
+	echo "y entradas de lista blanca, clasifica cada proceso frente a un umbral configurable y escribe un reporte de auditoria"
+	echo "   -t : Numero entero no negativo que define el limite maximo de hilos (NLWP) considerado normal (OBLIGATORIO)"
+	echo "   -d : Directorio donde se creara el archivo reporte_thread_<FECHA>.log. Si no se inidca, el directorio actual (OPCIONAL)"
+	echo "   -f : Ruta a un archivo existente con procesos o identificadores exentos de la auditoria (OBLIGATORIO)"
+	echo "   -h : Imprime esta guia"
+}
+
 DIRECTORIO="$(pwd)"
 UMBRAL=""
-LISTA_BLANCA=""
+RUTA=""
 
 while getopts :t:d:f:h opt; do
 	case "$opt" in
 		t)
 		  UMBRAL="$OPTARG"
 		  if ! [[ "$UMBRAL" =~ ^[0-9]+$ ]]; then
-			echo "El valor ingresado como umbral maximo de hilos no es un numero entero. Saliendo del script..." >&2
+			echo "El valor ingresado como umbral no es un numero entero. Saliendo del scrip" >&2
 			exit 1
 		  fi
 		  ;;
@@ -47,9 +49,9 @@ while getopts :t:d:f:h opt; do
 		  fi
 		  ;;
 		f)
-		  LISTA_BLANCA="$OPTARG"
-		  if [[ ! -f "$LISTA_BLANCA" ]]; then
-			echo "No existe el archivo de lista blanca. Saliendo del script" >&2
+		  RUTA="$OPTARG"
+		  if [[ ! -f "$RUTA" ]]; then
+			echo "La ruta ingresada de la lista blanca, no existe. Saliendo del script" >&2
 			exit 1
 		  fi
 		  ;;
@@ -65,72 +67,80 @@ while getopts :t:d:f:h opt; do
 	esac
 done
 
-FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
-REPORTE="${DIRECTORIO}/reporte_thread_${FECHA}.log"
+if [[ -z "$UMBRAL" || -z "$RUTA" ]]; then
+	echo "Valores obligatorios no intrucidos. Saliendo del script" >&2
+	exit 1
+fi
 
-function cierre_limpio {
-	echo "Se activo la funcion de cierre limpio"
-	echo "Porque bien se reconocio algunas de estas dos señales: SIGTERM o SIGINT"
-	if [[ -f "$REPORTE" ]]; then
-		exec 3>&-
-		echo "Descriptor de archivo cerrado. Ver reporte en $REPORTE"
-	fi
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+
+function salida {
+	exec 3>&- 2>/dev/null || true
+	echo "Salida de emergencia activada" >&2
+	echo "Ver el reporte en: ${DIRECTORIO}/reporte_thread_${FECHA}.log"
 	exit 0
 }
 
-trap cierre_limpio SIGINT SIGTERM
+DIRECTORIO="$(realpath "$DIRECTORIO")"
+REPORTE="${DIRECTORIO}/reporte_thread_${FECHA}.log"
+>"$REPORTE"
+exec 3>>"$REPORTE"
+trap salida SIGTERM SIGINT SIGHUP
+
+echo "============================================ AUDITORIA DE HILOS POR PROCESOS ==============================================" >&3
+echo "SCRIPT: thread_leak_watchdog.sh" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: ${SUDO_USER:-$USER}" >&3
+echo "FECHA: $FECHA" >&3
+echo "UMBRAL: $UMBRAL" >&3
+echo "RUTA_LISTA_BLANCA: $RUTA" >&3
+echo "===========================================================================================================================" >&3
+
+pid_script="$$"
+ppid_script="$(gawk '{print $4}' /proc/${pid_script}/stat)"
 
 function verificar_lista_blanca {
 	local pid="$1"
-	if [[ -n "$LISTA_BLANCA" ]]; then
-		if grep -qw "$pid" "$LISTA_BLANCA" 2>/dev/null; then
-			return 0
-		fi
+	local comando=""
+	[[ -r "/proc/$pid/comm" ]] && comando=$(<"/proc/$pid/comm")
+
+	if grep -qxE "($pid|$comando)" "$RUTA" 2>/dev/null; then
+		return 0
 	fi
 	return 1
 }
 
-if [[ -n "$UMBRAL" && -n "$LISTA_BLANCA" ]]; then
-	> "$REPORTE"
-	exec 3>>"$REPORTE"
+function estados {
+	local numero_hilos="$1"
+	if (( numero_hilos <= UMBRAL )); then
+		echo "[OK]"
+	elif (( numero_hilos > UMBRAL && numero_hilos <= UMBRAL * 2 )); then
+		echo "[OBSERVACION]"
+	else
+		echo "[CRITICO]"
+	fi
+}
 
-	echo "======================================================== REPORTE DE HILOS ==========================================================" >&3
-	echo "SCRIPT: thread_leak_watchdog.sh" >&3
-	echo "FECHA: $FECHA" >&3
-	echo "UMBRAL MAXIMO: $UMBRAL" >&3
-	echo "LISTA BLANCA: $LISTA_BLANCA" >&3
-	echo "====================================================================================================================================" >&3
-
-	SCRIPT="$(basename $0)"
-
-	while true; do
-		mapfile -t procesos < <(ps -eo pid,ppid,uid,stat,nlwp,cmd --no-headers \
-			| gawk -v s="$SCRIPT" 'BEGIN{OFS="|"} $6!~/^\[.*\]/ && $0!~s{$6="" for(i=6;i<=NF;++i) $6 = $6 (i==6 ? "" : " ") $i; print $1, $2, $3, $4, $5, $6}' \
-			| while IFS="|" read -r pid ppid uid stat nlwp cmd; do
-				if [[ "$pid" == "$$" || "$pid" == "$PPID" ]]; then continue; fi
-				if ! verificar_lista_blanca "$pid" 2>/dev/null; then
-					if [[ "$nlwp" -le "$UMBRAL" ]]; then
-						ESTADO="OK"
-					elif (( nlwp > UMBRAL && nlwp <= UMBRAL*2 )); then
-						ESTADO="OBSERVACION"
-					else
-						ESTADO="CRITICO"
-					fi
-					echo "$pid|$ppid|$uid|$stat|$nlwp|$cmd|$ESTADO"
-				fi
-			done)
-		echo "================================================= LISTA DE PROCESOS =============================================" >&3
-		CANTIDAD="${#procesos[@]}"
-		if [[ "$CANTIDAD" -eq 1 && -z "${procesos[@]}" ]]; then CANTIDAD=0; fi
-		if (( CANTIDAD == 0 )); then
-			echo "No se encontraron procesos con esas caracteristicas" >&3
-		else
-			echo -e "PID\t\tPPID\t\tUID\t\tSTAT\t\tNLWP\t\tCMD\n" >&3
-			printf "%s\n" "${procesos[@]}" >&3
-		fi
-		sleep 2
-	done
-else
-	echo "No se ingresaron las banderas necesarias" >&2
-	exit 1
-fi
+while true; do
+	mapfile -t procesos < <(ps -eo pid,ppid,uid,stat,nlwp,cmd --no-headers \
+	| gawk -v pid_s="$pid_script" -v ppid_s="$ppid_script" 'BEGIN{OFS="|"} $6!~/^\[.*\]$/{
+		if($1!=pid_s && $1!=ppid_s){
+			rt="";for(i=6;i<=NF;++i) rt=(i==6 ? "" : rt " ") $i;
+			print $1, $2, $3, $4, $5, rt
+		}
+	}')
+	CANTIDAD="${#procesos[@]}"
+	if [[ -z "${procesos[@]}" || "$CANTIDAD" -eq 0 ]]; then
+		echo "En esta pasada no hubo procesos" >&3
+	else
+		while IFS="|" read -r pid ppid uid stat nlwp cmd; do
+			if ! verificar_lista_blanca "$pid" 2>/dev/null; then
+				estado_hilo="$(estados "$nlwp")"
+				echo "-----------------------------------------------------------------------------------" >&3
+				echo "PID: $pid  PPID: $ppid  UID: $uid  STAT: $stat  NLWP: $nlwp  COMANDO: $cmd  ESTADO: $estado_hilo " >&3
+				echo "-----------------------------------------------------------------------------------" >&3
+			fi
+		done < <(printf "%s\n" "${procesos[@]}")
+	fi
+	sleep 2
+done

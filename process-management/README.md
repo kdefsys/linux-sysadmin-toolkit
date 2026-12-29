@@ -241,7 +241,7 @@ ________________________________________________________________________________
    1. exec 3>>"$REPORTE" y >&3: En lugar de abrir y cerrar el archivo de log con >> en cada línea del bucle (lo cual causa un abuso de operaciones de Entrada/Salida en disco), este 
    comando abre un Descriptor de Archivo Personalizado (File Descriptor 3) persistente en la memoria del Kernel. Toda la salida redirigida a >&3 se escribe de manera ultra óptima.
    2. Reconstrucción Dinámica de Comandos con gawk:
-   	gawk '{cmd_full=""; for (i=6; i<=NF; ++i) cmd_full=(cmd_full ? cmd_full" " : "")$i; print $1"|"$2"|"$3"|"$4"|"$5"|"cmd_full}'
+   	gawk '{rt=""; for (i=6; i<=NF; ++i) rt=(i==6 ? "" : rt " ")$i; print $1, $2, $3, $4, $5, rt}'
   	El comando ps entrega los argumentos del proceso al final. Si un comando contiene espacios en blanco (ej. python3 exploit.py --run), un extractor simple rompería las variables. 
    	Este bucle iterativo de gawk une dinámicamente desde el sexto campo hasta el final de la línea (NF), encapsulando el comando entero antes de enviarlo por la tubería.
    3. Sustitución de Procesos No Bloqueante (done < <()): Al alimentar el ciclo while final mediante < <(...) en lugar de una tubería tradicional (ps | while), se evita la 
@@ -251,6 +251,10 @@ ________________________________________________________________________________
    penalizaciones con la variable $VARIACIONES), limpia el descriptor de archivo (exec 3>&-) y cierra el programa de manera íntegra y elegante.
    5. El uso de kill -0 "$p" para reiniciar si el proceso finalizo antes de los 4 segundos.
    6. Uso de bc -l para operar numeros decimales
+   7. Uso de kill -TERM "$id"
+   8. Uso de renice -n +19 "$id"
+   9. Uso de gawk '{print $4}' /proc/$pid/stat : Para sacar el ppid de ese proceso
+   10. Uso de cat /proc/$pid/comm para sacar el comando
 
 _____________________________________________________________________________________________________________________________________________________________________________________
 

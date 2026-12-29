@@ -11,123 +11,161 @@
 ### Uso: sudo ./process_resource_governor.sh -u <umbral_cpu> -t <tiempo_maximo> [-d <directorio_reporte>] [-h]
 
 function help {
-	echo "El script se debe de ejectuar asi: sudo ./process_resource_governor.sh -u <umbral_cpu> -t <tiempo_maximo> [-d <directorio_reporte>] [-h]"
-	echo "   -d : Ruta del directorio donde se creara o actualizara el archivo de reporte governor.log. Si no introduce se asume el directorio actual"
-	echo "   -u : Umbral de CPU. Porcentaje limite de uso de procesador."
-	echo "   -t : Tiempo maximo de ejecucion. Limite de tiempo activo (en segundos) antes de considerar un proceso como abusivo."
-	echo "   -h : Imprime esta guia."
+	echo "El script se debe de ejecutar asi: sudo $0 -u <umbral_cpu> -t <tiempo_maximo> [-d <directorio_reporte] [-h]"
+	echo "DESCRIPCION: Funciona como un monitor continuo con privilegios administrativos para vigilar el uso de CPU de los procesos"
+	echo "activos, aplica degradacion progesiva (primero bajar la prioridad, luego solicitar terminacion si reincide) y registra todas"
+	echo "las acciones y el conteo total en un archivo de auditoria"
+	echo "   -u : Porcentaje limite de CPU. Debe ser un numero entero entre 0 y 100 (obligatorio)"
+	echo "   -t : Tiempo maximo activo permitido en minutos. Debe ser un numero entero no negativo (obligatorio)"
+	echo "   -d : Carpeta donde se creara o actualizara el archivo governor.log. Si no se indica, se usa el directorio actual"
+	echo "   -h : Imprime esta guia"
 }
 
 if [[ "$EUID" -ne 0 ]]; then
-	echo "El script debe de ejecutarse con privilegios sudo" >&2
+	echo "El script debe de ejecutarse si o si con permisos de superusuario (sudo). Saliendo del script" >&2
 	exit 1
 fi
 
 DIRECTORIO="$(pwd)"
-UMBRAL_CPU=""
-TIEMPO_MAX=""
+LIMITE=""
+TIEMPO=""
 
-while getopts :d:u:t:h opt; do
+while getopts :u:t:d:h opt; do
 	case "$opt" in
-		d)
-		 DIRECTORIO="$OPTARG"
-		 if [[ ! -d "$DIRECTORIO" ]]; then
-		 	echo "El directorio ingresado no existe. Saliendo del script" >&2
-			exit 1
-		 fi
-		 ;;
 		u)
-		 UMBRAL_CPU="$OPTARG"
-		 if ! [[ "$UMBRAL_CPU" =~ ^[0-9]+$ ]]; then
-		 	echo "El valor de Umbral cpu no es un entero. Saliendo del script" >&2
+		  LIMITE="$OPTARG"
+		  if ! [[ "$LIMITE" =~ ^[0-9]+$ ]]; then
+			echo "El valor ingresado como porcentaje limite de CPU, no es un numero. Saliendo del script" >&2
 			exit 1
-		 fi
-		 if ! (( UMBRAL_CPU >= 0 && UMBRAL_CPU <= 100 )); then
-			echo "El valor de umbral cpu no es valido para un porcentaje." >&2
+		  fi
+		  if (( LIMITE < 0 || LIMITE > 100 )); then
+			echo "El valir ingresado como porcentaje limite de CPU, no esta dentro del rango de porcentajes. Saliendo" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  ;;
 		t)
-		 TIEMPO_MAX="$OPTARG"
-		 if ! [[ "$TIEMPO_MAX" =~ ^[0-9]+$ ]]; then
-			echo "El valor del tiempo maximo no es entero. Saliendo del script." >&2
+		  TIEMPO="$OPTARG"
+		  if ! [[ "$TIEMPO" =~ ^[0-9]+$ ]]; then
+                        echo "El valor ingresado como tiempo maximo activo permitido, no es un numero. Saliendo del script" >&2
+                        exit 1
+                  fi
+		  ;;
+		d)
+		  DIRECTORIO="$OPTARG"
+		  if [[ ! -d "$DIRECTORIO" ]]; then
+			echo "El directorio ingresado para el governor.log no existe. Saliendo del script" >&2
 			exit 1
-		 fi
-		 ;;
+		  fi
+		  ;;
 		h)
-		 help
-		 exit 0
-		 ;;
+		  help
+		  exit 0
+		  ;;
 		*)
-		 echo "Opcion invalida ingresada" >&2
-		 help
-		 exit 1
-		 ;;
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
 	esac
 done
 
-if [[ -n "$UMBRAL_CPU" && -n "$TIEMPO_MAX" ]]; then
-	FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
-	REPORTE="${DIRECTORIO}/governor.log"
-	exec 3>>"$REPORTE"
+if [[ -z "$LIMITE" || -z "$TIEMPO" ]]; then
+	echo "Algunos o todos los campos obligatorios no fueron introducidos. Saliendo del script" >&2
+	exit 1
 fi
 
-CANTIDAD_TOTAL=0
+total_penalizaciones=0
 
-function cierre {
-	echo "El reporte se cerro correctamente tras un SIGINT o un SIGTERM" >&3
-	echo "CANTIDAD TOTAL DE PENALIZACIONES/VARIACIONES: $CANTIDAD_TOTAL" >&3
-	exec 3>&-
-	echo "process_resource_governor.sh ha concluido correctamente. Ver el reporte en $REPORTE"
+function salida {
+	echo "El script se cerro con un total de penalizaciones de: $total_penalizaciones" >&3
+	echo "Ver el reporte en ${DIRECTORIO}/governor.log"
+	exec 3>&- 2>/dev/null || true
+	trap -- SIGTERM SIGINT SIGHUP
 	exit 0
 }
 
-trap cierre SIGINT SIGTERM
+TIEMPO=$(( TIEMPO * 60 )) ### Tiempo a segundos
+FECHA=$(date '+%Y-%m-%d_%H-%M-%S')
+REPORTE="${DIRECTORIO}/governor.log"
+exec 3>>"$REPORTE"
+trap salida SIGTERM SIGINT SIGHUP
 
-if [[ -n "$UMBRAL_CPU" && -n "$TIEMPO_MAX" ]]; then
+echo "============================ GOBERNADOR DE RECURSOS DE CPU EN TIEMPO REAL ================================" >&3
+echo "SCRIPT: process_resource_governor.sh" >&3
+echo "FECHA: $FECHA" >&3
+echo "HOSTNAME: $HOSTNAME" >&3
+echo "USUARIO: ${SUDO_USER:-$USER}" >&3
+echo "LIMITE DE CPU: $LIMITE" >&3
+echo "TIEMPO ACTIVO: $TIEMPO segundos" >&3
+echo "==========================================================================================================" >&3
 
-	echo "================================================ REPORTE PROCESS RESOURCE GOVERNOR =======================================================" >&3
-	echo "Reporte mediante el uso de un demonio del script process_resource_governor.sh" >&3
-	echo "FECHA: $FECHA" >&3
-	echo "UMBRAL DE CPU: $UMBRAL_CPU" >&3
-	echo "TIEMPO MAXIMO: $TIEMPO_MAX" >&3
-	echo "==========================================================================================================================================" >&3
+declare -A pid_infractores
+pid_script="$$"
+ppid_script="$(gawk '{print $4}' /proc/$pid_script/stat)"
 
-	declare -A estado_proc
+function evaluacion_cpu {
+	local cpu="$1"
+	valor="$(echo "$cpu > $LIMITE" | bc -l 2>/dev/null)"
+	if [[ "$valor" == "1" ]]; then
+		echo "PELIGRO"
+	else
+		echo "OK"
+	fi
+}
 
-	while true; do
-		# Purga de PIDs muertos para evitar falsos reincidentes por reciclaje de PID
-		for p in "${!estado_proc[@]}"; do
-			if ! kill -0 "$p" 2>/dev/null; then
-				unset "estado_proc[$p]"
-			fi
-		done
+function evaluacion_tiempo {
+	local tiempo="$1"
+	if (( tiempo > TIEMPO )); then
+		echo "PELIGRO"
+	else
+		echo "OK"
+	fi
+}
 
-		mapfile -t procesos < <(ps -eo pid,ppid,pcpu,pmem,etimes,cmd --no-headers \
-			| gawk 'BEGIN{OFS="|"} {$6=""; for(i=6;i<=NF;i++) $6 = $6 (i==6 ? "" : " ") $i; print $1, $2, $3, $4, $5, $6}')
-		while IFS="|" read -r pid ppid pcpu pmem etimes cmd; do
+mostrar=0
 
-			if [[ "$pid" -eq "$$" || "$pid" -eq "$PPID" ]]; then continue; fi
-
-			if (( $(echo "$pcpu > $UMBRAL_CPU" | bc -l) )) && (( etimes > TIEMPO_MAX )); then
-				if [[ -z "${estado_proc[$pid]}" ]]; then
-					estado_proc[$pid]="infractor"
-					renice -n +19 -p "$pid" >/dev/null 2>&1
-					echo "El proceso longevo con PID: $pid a las $(date '+%Y-%m-%d_%H-%M-%S') con comando: $cmd es infractor por superar umbral de cpu" >&3
-					echo "Se le asigno una prioridad de +19" >&3
-					(( CANTIDAD_TOTAL++ ))
-				else
-					echo "El proceso longevo con PID: $pid a pesar de bajarle la prioridad sigue consumiendo mucha CPU" >&3
-					echo "Le mandamos señal SIGTERM para que termine." >&3
-					kill -TERM "$pid" 2>/dev/null
-					unset "estado_proc[$pid]"
-					(( CANTIDAD_TOTAL++ ))
-				fi
-			fi
-		done < <(printf "%s\n" "${procesos[@]}")
-		sleep 4
+while true; do
+	### LIMPIEZA DE TABLA DE SEGUIMIENTO
+	for pid in "${!pid_infractores[@]}"; do
+		if ! kill -0 "$pid" 2>/dev/null; then
+			unset "pid_infractores[$pid]"
+		fi
 	done
-else
-	echo "No se introdujeron las banderas obligatorias (-u y -t). Saliendo del script" >&2
-	exit 1
-fi
+	mapfile -t procesos < <(ps -eo pid,ppid,pcpu,pmem,etimes,cmd --no-headers \
+	| gawk -v pid_s="$pid_script" -v ppid_s="$ppid_script" 'BEGIN{OFS="|"} {
+		if ($1 != pid_s && $1 != ppid_s){
+			rt=""; for(i=6;i<=NF;++i) rt=(i==6 ? "" : rt " ") $i;
+			print $1, $2, $3, $4, $5, rt
+		}
+	}')
+	if [[ "$mostrar" -eq 0 ]]; then
+		echo "Los procesos que vamos a analizar son: " >&3
+		printf "%s\n" "${procesos[@]}" >&3
+	fi
+	echo "====================================================================================================================" >&3
+	echo "EMPEZAMOS LA DEGRADACION DE PRIORIDAD A LOS QUE EXCEDEN EN PELIGRO" >&3
+	echo "====================================================================================================================" >&3
+
+	for registro in "${procesos[@]}"; do
+		id="$(echo "$registro" | gawk -F "|" '{print $1}')"
+		comando="$(echo "$registro" | gawk -F "|" '{print $6}')"
+		tiempo="$(echo "$registro" | gawk -F "|" '{print $5}')"
+		cantidad_cpu="$(echo "$registro" | gawk -F "|" '{print $3}')"
+		evaluacion_c="$(evaluacion_cpu "$cantidad_cpu")"
+		evaluacion_t="$(evaluacion_tiempo "$tiempo")"
+		if [[ "$evaluacion_c" == "PELIGRO" && "$evaluacion_t" == "PELIGRO" ]]; then
+			if [[ "${pid_infractores["$id"]}" != "REVISADO" ]]; then
+				pid_infractores["$id"]="REVISADO"
+				renice -n +19 "$id" 2>/dev/null
+				echo "PID: $id  COMANDO: $comando  Se le aplico el degradando bajandolo a su prioridad minima" >&3
+			else
+				kill -TERM "$id"
+				unset "pid_infractores[$id]"
+				echo "PID: $id  COMANDO: $comando ya se le habia bajado la prioridad, pero seguia perjudicando, lo eliminamos" >&3
+			fi
+			total_penalizaciones=$(( total_penalizaciones + 1 ))
+		fi
+	done
+	mostrar=$(( mostrar + 1 ))
+	sleep 4
+done

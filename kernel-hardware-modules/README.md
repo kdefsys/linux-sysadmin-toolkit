@@ -142,6 +142,10 @@ ________________________________________________________________________________
    2. Prerrequisitos estáticos (Disco): Obtenidos con modinfo -F depends (módulos que el objetivo necesita abajo para poder iniciar).
    - Uso de modprobe -r
    - Uso de ${dependencias[*]}, para que me de como resultado todo en una sola cadena.
+   3. Uso de tolower($1) == tolower(mod) dentro de gawk
+   4. Uso de n=split($4,arreglo,",") dentro de gawk
+   5. Uso de modinfo -F filename "$MODULO": Para la ruta
+   6. Uso de modinfo -F author "$MODULO": Para saber quien fue el autor
 
 ____________________________________________________________________________________________________________________________________________________________________________________
 

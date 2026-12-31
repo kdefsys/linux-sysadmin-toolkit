@@ -89,6 +89,7 @@ ________________________________________________________________________________
    4. El directorio para blacklist es /etc/modprobe.d y el archivo debe llamarse: /etc/modprobe.d/blacklis-$MODULO.conf", cuyo contenido debe tener este formato 'blacklist $MODULO'
    5. El directorio de persistencia en boot tiene es /etc/modules-load.d y el archivo debe llamarse: /etc/modules-load.d/$MODULO.conf, cuyo contenido solo debe tener el nombre del
    modulo
+   6. Uso de lsusb y lspci
 
 ____________________________________________________________________________________________________________________________________________________________________________________
 

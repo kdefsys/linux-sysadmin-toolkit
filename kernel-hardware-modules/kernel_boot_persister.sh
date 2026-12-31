@@ -5,40 +5,56 @@
 ### En entornos de servidores es fundamental garantizar la persistencia de la configuración: por un lado, auto-cargar módulos críticos requeridos por el sistema al iniciar; por el
 ### otro, bloquear permanente (blacklist) controladores vulnerables, innecesarios o que representen un riesgo de seguridad. Además, para evitar configuraciones ciegas o incoherentes,
 ### se requiere verificar primero si existe hardware físico en el equipo vinculado al módulo que se desea gestionar antes de escribir cualquier regla permanente.
-### Uso: sudo ./kernel_boot_persister.sh [--blacklist | --enable] <modulo>
-
-function help {
-	echo "El script se debe de ejecutar asi: sudo ./kernel_boot_persister.sh [--blacklist | --enable] <modulo>"
-	echo "   --blacklist : Bloquear el modulo."
-	echo "   --enable : Autocargado del modulo en el arranque."
-}
+### Uso: sudo ./kernel_boot_persister.sh [--blacklist | --enable] <modulo> [-h]
 
 if [[ "$EUID" -ne 0 ]]; then
-	echo "El script debe de ejecutarse con privilegios sudo." >&2
-	echo "Saliendo del script" >&2
+	echo "EL script debe de ejecutarse si o si con permiso de superusuaio (sudo)" >&2
 	exit 1
 fi
 
-if [[ "$#" -ne 2 ]]; then
-	echo "El script no tiene los argumentos necesarios para empezar la ejecucion." >&2
-	help
-	echo "Saliendo del script" >&2
-	exit 1
-fi
+function help {
+	echo "El script debe de ejecutarse asi: sudo $0 [--blacklist | --enable] <modulo>"
+	echo "DESCRIPCION: Gestiona de forma persistente el estado de modulos del kernel al iniciar el equipo, permitiendo bloquear"
+	echo "modulos innecesarios o riesgosos o habilitar la autocarga de modulos criticos. Antes de aplicar cualquier regla de persistencia"
+	echo "este script realiza una inspeccion previa del hardware para advertir si existe compativilidaad fisica en el sistema y evitar"
+	echo "configuraciones ciegas"
+	echo "    [--blacklist] (-b): Para bloquear el modulo en el arranque"
+	echo "    [--enable] (-e): Para activar el modulo en el arranque"
+	echo "    -h : Imprime esta guia"
+}
 
-ACCION="$1"
-MODULO="$2"
+MODULO=""
+ACCION=""
 
-DIR_BLACKLIST="/etc/modprobe.d"
-DIR_LOAD="/etc/modules-load.d"
+while getopts :b:e:h opt; do
+	case "$opt" in
+		b)
+		  ACCION="BLOQUEO"
+		  MODULO="$OPTARG"
+		  ;;
+		e)
+		  ACCION="ACTIVACION"
+		  MODULO="$OPTARG"
+		  ;;
+		h)
+		  help
+		  exit 0
+		  ;;
+		*)
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
+	esac
+done
 
-echo "[+] Iniciando Gestor de Persistencia del kernel..."
-echo "--------------------------------------------------"
+if [[ -z "$MODULO" ]]; then echo "No se introdujo un modulo. Saliendo del script" >&2; exit 1; fi
 
-### =======================================================================================================================
-### 				FASE 01: DIAGNOSTICO E INSPECCION DE HARDWARE
-### =======================================================================================================================
-echo "[+] Escaneando presencia de hardware fisico..."
+echo "========================================================================="
+echo "[+] Iniciando Gestor de Persistencia del kernel ..."
+echo "========================================================================="
+
+echo "[+] Escaneando presencia de hardware fisico ..."
 HW_DETECTADO=0
 
 case "$MODULO" in
@@ -61,56 +77,45 @@ case "$MODULO" in
 esac
 
 if [[ "$HW_DETECTADO" -eq 1 ]]; then
-	echo "		-> [INFO] Se detectaron indicios de hardware compatible en los buses del sistema."
+	echo "		-> [INFO] Se detectaron indicios de hardware compatible en los buses del sistema"
 else
-	echo "		-> [ADVERTENCIA] No se detecto hardware fisico activo directamente vinculado a $MODULO."
+	echo "		-> [ADVERTENCIA] No se detecto hardware fisico activo directamente vinculado a $MODULO"
 fi
 
-### =======================================================================================================================
-### 					FASE 02: APLICACION DE PERSISTENCIA
-### =======================================================================================================================
-echo "[+] Aplicando directivas de persistencia en el almacenamiento..."
+echo "[+] Aplicando directivas de persistencia en el almacenamiento"
 
 case "$ACCION" in
-	--blacklist)
-		ARCHIVO_CONF="${DIR_BLACKLIST}/blacklist-${MODULO}.conf"
-		echo "blacklist $MODULO" | tee "$ARCHIVO_CONF" >/dev/null
-		if [[ -f "$ARCHIVO_CONF" ]]; then
-			echo "	[SUCCESS] Modulo $MODULO bloqueado permanentemente en boot."
-			echo "	[CONF] Archivo generado en: $ARCHIVO_CONF"
+	BLOQUEO)
+		DESTINO="/etc/modprobe.d/blacklist-$MODULO.conf"
+		>"$DESTINO"
+		echo "blacklist $MODULO" >> "$DESTINO"
+		if [[ -f "$DESTINO" ]]; then
+			echo "[SUCCESS] Modulo $MODULO bloqueado permanentemente en boot"
+			echo "[CONF] Archivo generado en: $DESTINO"
 			echo "[*] Sincronizando estado de la memoria RAM..."
 			if modprobe -r "$MODULO" 2>/dev/null; then
-				echo "	[SUCCESS] Modulo $MODULO descargado de la RAM en caliente."
+				echo "[SUCCESS] Modulo $MODULO descargado de la RAM en caliente"
 			else
-				echo "	[INFO] El modulo no estaba activo en la RAM o esta siendo retenido por el sitema."
+				echo "[INFO] El modulo $MODULO no estaba activo en la RAM o esta siendo retenido por el sistema"
 			fi
 		else
-			echo "	[ERROR] No se pudo escribir la directiva de blacklist."
+			echo "[ERROR] No se pudo escribir la directiva blacklist"
 		fi
 		;;
-	--enable)
-		ARCHIVO_CONF="${DIR_LOAD}/${MODULO}.conf"
-		echo "$MODULO" | tee "$ARCHIVO_CONF" >/dev/null
-		if [[ -f "$ARCHIVO_CONF" ]]; then
-			echo "	  [SUCCESS] Módulo '$MODULO' configurado para auto-carga en el arranque."
-			echo "    [CONF] Archivo generado en: $ARCHIVO_CONF"
+	ACTIVACION)
+		DESTINO="/etc/modules-load.d/$MODULO.conf"
+		>"$DESTINO"
+		echo "$MODULO" >> "$DESTINO"
+		if [[ -f "$DESTINO" ]]; then
+			echo "[SUCCESS] Modulo $MODULO configurado para autocarga en el arranque"
+			echo "[CONF] Archivo generado en: $DESTINO"
 			echo "[*] Sincronizando estado en la memoria RAM..."
 			if modprobe "$MODULO" 2>/dev/null; then
-				echo "    [SUCCESS] Módulo '$MODULO' inyectado en la RAM en caliente."
+				echo "[SUCCESS] Modulo $MODULO inyectado en la RAM en caliente"
 			else
-				echo "    [ERROR] No se pudo cargar el módulo en la RAM. Verifique con 'modinfo'."
+				echo "[ERROR] No se pudo cargar el modulo en la RAM. Verifique con 'modinfo'"
 			fi
 		else
-			echo "    [ERROR] No se pudo escribir la directiva de carga automática."
+			echo "[ERROR] No se pudo escribir la directiva de carga automatica"
 		fi
-		;;
-
-	*)
-		echo "[-] Parametro no reconocido: $ACCION" >&2
-		help
-		exit 1
-		;;
 esac
-
-echo "------------------------------------------------------------------------"
-echo "[+] Operacion de persistencia finalizada con exito."

@@ -8,72 +8,89 @@
 ### orden de inicialización de los discos en el bus SCSI no es determinista y los nombres de bloque pueden cambiar dinámicamente.
 ### Este script actua como una herramienta de inspeccion en caliente y audita forense para alamcenaniento SCSI/SAN. El script analiza un dispositivo de bloque especifico ingresado
 ### como argumento y genera un reporte tecnico dividido en 3 fases de diagnostico.
-###Uso: sudo ./scsi_storage_auditor.sh <nombre_dispositivo_bloque>
+###Uso: sudo ./scsi_storage_auditor.sh -b <nombre_dispositivo_bloque> [-h]
+
+function help {
+	echo "El script debe de ejecutarse asi: sudo $0 -b <nombre_dispositivo_bloque> [-h]"
+	echo "DESCRIPCION: Inspecciona un dispositivo de bloque especifico conectado a un entorno SCSI/SAN y genera un reporte tecnico"
+	echo "dividido en tres fases: direccionamiento jerarquico, telemetria desde el arbol virtual del kernl y descubrimiento de"
+	echo "identificadores persistentes"
+	echo "   -b : Nombre del dispositivo de bloque de referencia"
+	echo "   -h : Imprime esta guia"
+}
 
 if [[ "$EUID" -ne 0 ]]; then
-	echo "El script debe de ejecutarse con privilegios sudo" >&2
+	echo "El script si o si debe de ejecutarse con permiso de superusuario (sudo)" >&2
 	exit 1
 fi
 
-if [[ "$#" -ne 1 ]]; then
-	echo "El script debe de tener un solo argumento que es el nombre del dispositivo de bloque" >&2
-	exit 1
-fi
+dispositivo=""
 
-DISPOSITIVO="/dev/${1}"
+while getopts :b:h opt; do
+	case "$opt" in
+		b)
+		  dispositivo="/dev/$OPTARG"
+		  if [[ ! -b "$dispositivo" ]]; then
+			echo "El dispositivo ingresado no existe. Saliendo del script" >&2
+			exit 1
+		  fi
+		  ;;
+		h)
+		  help
+		  exit 0
+		  ;;
+		*)
+		  echo "Opcion ingresada no valida" >&2
+		  help
+		  exit 1
+		  ;;
+	esac
+done
 
-[[ ! -b "$DISPOSITIVO" ]] && { echo "El argumento no pertenece a un dispositivo de bloque. Saliendo del script" >&2; exit 1; }
+if [[ -z "$dispositivo" ]]; then echo "No se introdujo el dispositivo de bloque. Saliendo del script" >&2; exit 1; fi
 
-### ---------------------------------------------------------------------------------------------------------
-### 				FASE 01: DIRECCIONAMIENTO JERARQUICO SCSI (HCTL)
-### ---------------------------------------------------------------------------------------------------------
+echo "=================================================================================================="
+echo "FASE 01: DIRECCIONAMIENTO JERARQUICO SCSI (HCTL)"
+echo "=================================================================================================="
+echo "Direccion HCTL del dispositivo $dispositivo: "
 
-gawk -v dispositivo="$DISPOSITIVO" '{
+gawk -v dis="$dispositivo" '{
 	split($1,arreglo,":")
-	print "========================================== FASE 01: DIRECCIONAMIENTO JERARQUICO SCSI =========================================="
-	printf "DIRECCION HCTL DEL DISPOSITIVO: %s\n", dispositivo
 	printf "Host Adapter: %s]\n", arreglo[1]
 	printf "Bus/Channel: [%s]\n", arreglo[2]
 	printf "Target ID: [%s]\n", arreglo[3]
 	printf "LUN [%s\n", arreglo[4]
-}' < <(lsscsi 2>/dev/null | grep  "${DISPOSITIVO}")
+}' < <(lsscsi 2>/dev/null | grep -i "$dispositivo")
 
-### ---------------------------------------------------------------------------------------------------------------
-### 			FASE 02: TELEMETRIA DESDE EL SISTEMA DE ARCHIVOS VIRTUAL (/sys)
-### ---------------------------------------------------------------------------------------------------------------
+echo "==================================================================================================="
+echo "FASE 02: TELEMETRIA DESDE EL SISTEMA DE ARCHIVOS VIRTUAL"
+echo "==================================================================================================="
+echo "Telemetria virtual cn /sys/"
+echo "Disposivito: $dispositivo"
+echo "==================================================================================================="
 
-echo "====================================================== TELEMETRIA VIRTUAL CON /sys ==============================================="
-echo "DISPOSITIVO: $DISPOSITIVO"
-echo "=================================================================================================================================="
-
-RUTA_SYS="/sys$(udevadm info -q path -n "$DISPOSITIVO")"
-echo "RUTA EN sys: ${RUTA_SYS}"
-
-if [[ -f "${RUTA_SYS}/device/model" ]]; then
-	MODELO="$(cat "${RUTA_SYS}"/device/model)"
-	echo "MODELO: $MODELO"
+ruta_dispositivo="/sys$(udevadm info -q path -n "$dispositivo")"
+modelo="$(cat "$ruta_dispositivo"/device/model)"
+capacidad_sectores="$(cat "${ruta_dispositivo}"/size)"
+if [[ "$(cat "${ruta_dispositivo}"/queue/rotational)" -eq 1 ]]; then
+	naturaleza="[MECANICO/HDD]"
+elif [[ "$(cat "${ruta_dispositivo}"/queue/rotational)" -eq 0 ]]; then
+	naturaleza="[SSD/FLASH]"
 else
-	echo "No tiene Modelo asignado"
+	naturaleza="[OTRA]"
 fi
 
-printf "CAPACIDAD EN SECTORES: %s\n" "$(cat "${RUTA_SYS}"/size 2>/dev/null)"
+echo "Ruta en sys: $ruta_dispositivo"
+echo "Modelo: $modelo"
+echo "Capacidad_sectores: $capacidad_sectores"
+echo "Naturaleza: $naturaleza"
 
-if [[ "$(cat "${RUTA_SYS}"/queue/rotational 2>/dev/null)" -eq 1 ]]; then
-	echo "NATURALEZA FISICA: [MECANICO/HDD]"
-elif [[ "$(cat "${RUTA_SYS}"/queue/rotational 2>/dev/null)" -eq 0 ]]; then
-	echo "NATURALEZA FISICA: [SSD/FLASH]"
-else
-	echo "NATURALEZA FISICA: OTRA"
-fi
-
-### ---------------------------------------------------------------------------------------------------------------------
-### 		FASE 03: DESCUBRIMIENTO DE IDENTIFICADORES PERSISTENTES (Inmunes a Reinicios)
-### ---------------------------------------------------------------------------------------------------------------------
-
-echo "FASE 3: ENLACES PERSISTENTES INMUNE A REINICIOS"
+echo "==================================================================================================="
+echo "FASE 03: ENLACES PERSISTENTES INMUNE A REINICIOS"
+echo "==================================================================================================="
 echo "-> Rutas detectadas en /dev/disk/by-id:"
+base="$(basename "$dispositivo")"
 
-ls -l /dev/disk/by-id | grep -iE "$1" | gawk '{print "	 -> /dev/disk/by-id/" $9}'
+ls -l /dev/disk/by-id | grep -iE "$base" | gawk '{print "	 -> /dev/disk/by-id/" $9}'
 
-echo "-----------------------------------------------"
 echo "[+] scsi_storage_auditor.sh finalizada con exito."

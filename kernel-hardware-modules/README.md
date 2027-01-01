@@ -234,7 +234,7 @@ ________________________________________________________________________________
    * udevadm info -q path -n "${DISPOSITIVO}": Me arroja la ruta en sysfs del dispositivo de bloque.
    * /sys/.../device/model: Me arroja el modelo del dispositivo.
    * /sys/.../size: Me arroja la capacidad por sector.
-   * /sys/.../queue/rotationa: Me arroja la naturaleza fisica. ( 0 es SSD y 1 es HHD)
+   * /sys/.../queue/rotational: Me arroja la naturaleza fisica. ( 0 es SSD/FLASH y 1 es MECANICO/HHD)
 
 _____________________________________________________________________________________________________________________________________________________________________________________
 

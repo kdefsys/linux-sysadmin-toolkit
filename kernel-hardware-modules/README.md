@@ -194,6 +194,7 @@ ________________________________________________________________________________
    el directorio especificado.
    - grep -vE '^\s*#|^\s*$' "$ARCHIVO": Para evitar las lineas que sean comentarios y las lineas vacias.
    - Uso de unset modulos: Para eliminar el contenido del mapfile modulos
+   - Uso de modprobe y modinfo
 
 _____________________________________________________________________________________________________________________________________________________________________________________
 
